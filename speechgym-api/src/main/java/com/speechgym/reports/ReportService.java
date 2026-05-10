@@ -23,6 +23,7 @@ import com.speechgym.reports.dto.ReportSummaryResponse;
 import com.speechgym.sessions.SessionService;
 import com.speechgym.storage.StoredObject;
 import com.speechgym.storage.StorageService;
+import com.speechgym.voice.VoiceAnalysisResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
@@ -84,6 +85,7 @@ public class ReportService {
         ReportAnalysisResponse.PassportPitch passportPitch = analysis.report().passportPitch();
         ReportAnalysisResponse.NextPitch nextPitch = analysis.report().nextPitch();
         ReportAnalysisResponse.Recommendations detailedRecommendations = analysis.report().recommendations();
+        VoiceAnalysisResponse voiceAnalysis = loadVoiceAnalysis(report.getUserId(), report.getJobId()).orElse(null);
         return new ReportSummaryResponse(
             report.getId(),
             report.getJobId(),
@@ -103,6 +105,7 @@ public class ReportService {
             detailedRecommendations.summary(),
             mapRecommendationDetails(detailedRecommendations.changes()),
             mapAnalysisMeta(analysis.meta()),
+            mapVoiceAnalysis(voiceAnalysis),
             report.getCreatedAt()
         );
     }
@@ -110,6 +113,30 @@ public class ReportService {
     private Optional<ReportAnalysisResponse> loadDetailedAnalysis(UUID userId, UUID jobId) {
         return artifactRepository.findByJobIdAndTypeAndUserId(jobId, ArtifactType.NLP_ANALYSIS_JSON, userId)
             .flatMap(this::readAnalysisArtifact);
+    }
+
+    private Optional<VoiceAnalysisResponse> loadVoiceAnalysis(UUID userId, UUID jobId) {
+        return artifactRepository.findByJobIdAndTypeAndUserId(jobId, ArtifactType.VOICE_ANALYSIS_JSON, userId)
+            .flatMap(this::readVoiceArtifact);
+    }
+
+    private Optional<VoiceAnalysisResponse> readVoiceArtifact(ArtifactEntity artifact) {
+        StoredObject storedObject = storageService.getObject(artifact.getBucketName(), artifact.getObjectKey());
+        if (storedObject == null || storedObject.content() == null || storedObject.content().length == 0) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(objectMapper.readValue(storedObject.content(), VoiceAnalysisResponse.class));
+        }
+        catch (IOException exception) {
+            log.warn(
+                "Unable to parse voice analysis artifact artifactId={} jobId={}",
+                artifact.getId(),
+                artifact.getJobId(),
+                exception
+            );
+            return Optional.empty();
+        }
     }
 
     private Optional<ReportAnalysisResponse> readAnalysisArtifact(ArtifactEntity artifact) {
@@ -157,6 +184,88 @@ public class ReportService {
                 )
             ))
             .toList();
+    }
+
+    private ReportSummaryResponse.VoiceAnalysisReportResponse mapVoiceAnalysis(VoiceAnalysisResponse voiceAnalysis) {
+        if (voiceAnalysis == null) {
+            return ReportSummaryResponse.VoiceAnalysisReportResponse.unavailable(
+                "UNAVAILABLE",
+                "Voice analysis unavailable."
+            );
+        }
+        VoiceAnalysisResponse.Summary summary = voiceAnalysis.summary();
+        if (!voiceAnalysis.isAvailable()) {
+            return ReportSummaryResponse.VoiceAnalysisReportResponse.unavailable(
+                voiceAnalysis.error() == null ? "VOICE_ANALYSIS_FAILED" : voiceAnalysis.error(),
+                voiceAnalysis.message() == null ? "Voice analysis is temporarily unavailable." : voiceAnalysis.message()
+            );
+        }
+        return new ReportSummaryResponse.VoiceAnalysisReportResponse(
+            true,
+            null,
+            null,
+            summary == null ? 0 : summary.overallVoiceScore(),
+            summary == null ? null : summary.shortComment(),
+            summary == null ? List.of() : summary.mainStrengths(),
+            summary == null ? List.of() : summary.mainRisks(),
+            voiceAnalysis.metrics().stream().map(this::mapVoiceMetric).toList(),
+            voiceAnalysis.segments().stream().map(this::mapVoiceSegment).toList(),
+            mapVoiceDiagnostics(voiceAnalysis.diagnostics())
+        );
+    }
+
+    private ReportSummaryResponse.VoiceMetricResponse mapVoiceMetric(VoiceAnalysisResponse.Metric metric) {
+        return new ReportSummaryResponse.VoiceMetricResponse(
+            metric.id(),
+            metric.title(),
+            metric.unit(),
+            !Boolean.FALSE.equals(metric.available()),
+            metric.optimalThreshold(),
+            !Boolean.FALSE.equals(metric.higherIsBetter()),
+            metric.aggregate() == null
+                ? new ReportSummaryResponse.VoiceAggregateResponse(null, null, null, null)
+                : new ReportSummaryResponse.VoiceAggregateResponse(
+                    metric.aggregate().mean(),
+                    metric.aggregate().min(),
+                    metric.aggregate().max(),
+                    metric.aggregate().band()
+                ),
+            metric.series().stream()
+                .map(point -> new ReportSummaryResponse.VoicePointResponse(
+                    point.timeSec(),
+                    point.startSec(),
+                    point.endSec(),
+                    point.value(),
+                    point.band(),
+                    point.segmentId()
+                ))
+                .toList()
+        );
+    }
+
+    private ReportSummaryResponse.VoiceSegmentResponse mapVoiceSegment(VoiceAnalysisResponse.Segment segment) {
+        return new ReportSummaryResponse.VoiceSegmentResponse(
+            segment.segmentId(),
+            segment.startSec(),
+            segment.endSec(),
+            segment.durationSec(),
+            Boolean.TRUE.equals(segment.used()),
+            segment.skipReason(),
+            segment.scores()
+        );
+    }
+
+    private ReportSummaryResponse.VoiceDiagnosticsResponse mapVoiceDiagnostics(VoiceAnalysisResponse.Diagnostics diagnostics) {
+        if (diagnostics == null) {
+            return new ReportSummaryResponse.VoiceDiagnosticsResponse(0, 0, 0, "WavLM", 0);
+        }
+        return new ReportSummaryResponse.VoiceDiagnosticsResponse(
+            diagnostics.segmentsTotal(),
+            diagnostics.segmentsUsed(),
+            diagnostics.segmentsSkipped(),
+            diagnostics.model(),
+            diagnostics.processingTimeMs()
+        );
     }
 
     private ReportSummaryResponse.AnalysisMetaResponse mapAnalysisMeta(ReportAnalysisResponse.Meta meta) {

@@ -2,6 +2,7 @@ package com.speechgym.reports.dto;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public record ReportSummaryResponse(
@@ -23,6 +24,7 @@ public record ReportSummaryResponse(
     List<String> recommendationsSummary,
     List<RecommendationDetailResponse> recommendationDetails,
     AnalysisMetaResponse analysisMeta,
+    VoiceAnalysisReportResponse voiceAnalysis,
     Instant createdAt
 ) {
     public ReportSummaryResponse {
@@ -34,6 +36,7 @@ public record ReportSummaryResponse(
         recommendationsSummary = recommendationsSummary == null ? List.of() : List.copyOf(recommendationsSummary);
         recommendationDetails = recommendationDetails == null ? List.of() : List.copyOf(recommendationDetails);
         analysisMeta = analysisMeta == null ? new AnalysisMetaResponse(null, null, null, null, null, null, null, null) : analysisMeta;
+        voiceAnalysis = voiceAnalysis == null ? VoiceAnalysisReportResponse.unavailable("UNAVAILABLE", "Voice analysis unavailable.") : voiceAnalysis;
     }
 
     public record NextVersionResponse(
@@ -68,6 +71,100 @@ public record ReportSummaryResponse(
     public record AudienceEffectResponse(
         String understandsBetter,
         String feelsMore
+    ) {
+    }
+
+
+    public record VoiceAnalysisReportResponse(
+        boolean available,
+        String errorCode,
+        String errorMessage,
+        Integer overallVoiceScore,
+        String shortComment,
+        List<String> mainStrengths,
+        List<String> mainRisks,
+        List<VoiceMetricResponse> metrics,
+        List<VoiceSegmentResponse> segments,
+        VoiceDiagnosticsResponse diagnostics
+    ) {
+        public VoiceAnalysisReportResponse {
+            mainStrengths = mainStrengths == null ? List.of() : List.copyOf(mainStrengths);
+            mainRisks = mainRisks == null ? List.of() : List.copyOf(mainRisks);
+            metrics = metrics == null ? List.of() : List.copyOf(metrics);
+            segments = segments == null ? List.of() : List.copyOf(segments);
+            diagnostics = diagnostics == null ? new VoiceDiagnosticsResponse(0, 0, 0, null, 0) : diagnostics;
+        }
+
+        public static VoiceAnalysisReportResponse unavailable(String errorCode, String errorMessage) {
+            return new VoiceAnalysisReportResponse(
+                false,
+                errorCode,
+                errorMessage,
+                0,
+                errorMessage,
+                List.of(),
+                List.of(errorMessage),
+                List.of(),
+                List.of(),
+                new VoiceDiagnosticsResponse(0, 0, 0, "WavLM", 0)
+            );
+        }
+    }
+
+    public record VoiceMetricResponse(
+        String id,
+        String title,
+        String unit,
+        boolean available,
+        Double optimalThreshold,
+        boolean higherIsBetter,
+        VoiceAggregateResponse aggregate,
+        List<VoicePointResponse> series
+    ) {
+        public VoiceMetricResponse {
+            aggregate = aggregate == null ? new VoiceAggregateResponse(null, null, null, null) : aggregate;
+            series = series == null ? List.of() : List.copyOf(series);
+        }
+    }
+
+    public record VoiceAggregateResponse(
+        Double mean,
+        Double min,
+        Double max,
+        String band
+    ) {
+    }
+
+    public record VoicePointResponse(
+        Double timeSec,
+        Double startSec,
+        Double endSec,
+        Double value,
+        String band,
+        Integer segmentId
+    ) {
+    }
+
+    public record VoiceSegmentResponse(
+        Integer segmentId,
+        Double startSec,
+        Double endSec,
+        Double durationSec,
+        boolean used,
+        String skipReason,
+        Map<String, Double> scores
+    ) {
+        public VoiceSegmentResponse {
+            scores = scores == null ? Map.of() : Map.copyOf(scores);
+        }
+    }
+
+    public record VoiceDiagnosticsResponse(
+        Integer segmentsTotal,
+        Integer segmentsUsed,
+        Integer segmentsSkipped,
+        String model,
+        Integer processingTimeMs
     ) {
     }
 

@@ -1,0 +1,55 @@
+metrics:
+  confidence:
+    optimal_threshold: 0.70
+    higher_is_better: true
+    bands:
+      poor: 0.35
+      weak: 0.50
+      ok: 0.65
+      good: 0.80
+      excellent: 0.90
+  clarity:
+    optimal_threshold: 0.68
+    higher_is_better: true
+    bands:
+      poor: 0.35
+      weak: 0.50
+      ok: 0.64
+      good: 0.78
+      excellent: 0.88
+  energy:
+    optimal_threshold: 0.60
+    higher_is_better: true
+    bands:
+      poor: 0.25
+      weak: 0.42
+      ok: 0.58
+      good: 0.75
+      excellent: 0.88
+  stability:
+    optimal_threshold: 0.70
+    higher_is_better: true
+    bands:
+      poor: 0.35
+      weak: 0.52
+      ok: 0.66
+      good: 0.80
+      excellent: 0.90
+  pace:
+    optimal_threshold: 145
+    higher_is_better: false
+    bands:
+      excellent: 20
+      good: 35
+      ok: 55
+      weak: 75
+      poor: 100
+  pauses:
+    optimal_threshold: 1.00
+    higher_is_better: false
+    bands:
+      excellent: 0.30
+      good: 0.60
+      ok: 1.00
+      weak: 1.60
+      poor: 2.40

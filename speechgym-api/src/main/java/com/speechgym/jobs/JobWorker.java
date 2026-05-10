@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.LinkedHashSet;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -12,6 +14,7 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +40,9 @@ import com.speechgym.storage.StorageService;
 import com.speechgym.storage.StoredObject;
 import com.speechgym.uploads.UploadEntity;
 import com.speechgym.uploads.UploadService;
+import com.speechgym.voice.VoiceAnalysisClient;
+import com.speechgym.voice.VoiceAnalysisRequest;
+import com.speechgym.voice.VoiceAnalysisResponse;
 
 @Component
 public class JobWorker {
@@ -69,6 +75,7 @@ public class JobWorker {
     private final StorageService storageService;
     private final AsrClient asrClient;
     private final SpeechReportClient speechReportClient;
+    private final VoiceAnalysisClient voiceAnalysisClient;
     private final ArtifactService artifactService;
     private final ArtifactRepository artifactRepository;
     private final JobPublisher jobPublisher;
@@ -76,6 +83,7 @@ public class JobWorker {
     private final SessionRepository sessionRepository;
     private final PdfReportGenerator pdfReportGenerator;
     private final ObjectMapper objectMapper;
+    private final Executor analysisExecutor;
 
     public JobWorker(
         JobService jobService,
@@ -83,19 +91,22 @@ public class JobWorker {
         StorageService storageService,
         AsrClient asrClient,
         SpeechReportClient speechReportClient,
+        VoiceAnalysisClient voiceAnalysisClient,
         ArtifactService artifactService,
         ArtifactRepository artifactRepository,
         JobPublisher jobPublisher,
         ReportRepository reportRepository,
         SessionRepository sessionRepository,
         PdfReportGenerator pdfReportGenerator,
-        ObjectMapper objectMapper
+        ObjectMapper objectMapper,
+        @Qualifier("analysisExecutor") Executor analysisExecutor
     ) {
         this.jobService = jobService;
         this.uploadService = uploadService;
         this.storageService = storageService;
         this.asrClient = asrClient;
         this.speechReportClient = speechReportClient;
+        this.voiceAnalysisClient = voiceAnalysisClient;
         this.artifactService = artifactService;
         this.artifactRepository = artifactRepository;
         this.jobPublisher = jobPublisher;
@@ -103,6 +114,7 @@ public class JobWorker {
         this.sessionRepository = sessionRepository;
         this.pdfReportGenerator = pdfReportGenerator;
         this.objectMapper = objectMapper;
+        this.analysisExecutor = analysisExecutor;
     }
 
     @RabbitListener(queues = "${app.rabbit.queue}")
@@ -160,7 +172,9 @@ public class JobWorker {
 
     private void runPostAsrStages(PostAsrJobMessage message) {
         JobEntity job = jobService.getJobForWorker(message.jobId());
-        AsrTranscription transcription = loadAsrTranscription(message);
+        ArtifactEntity asrArtifact = loadAsrArtifact(message);
+        AsrTranscription transcription = readAsrTranscription(asrArtifact);
+        UploadEntity upload = uploadService.getUploadForWorker(message.uploadId());
         SessionEntity session = sessionRepository.findById(job.getSessionId())
             .orElseThrow(() -> new IllegalStateException("Session missing for job."));
         Map<String, Object> whisperJson = objectMapper.convertValue(transcription, MAP_TYPE);
@@ -168,7 +182,45 @@ public class JobWorker {
         int targetDurationSec = resolveTargetDurationSec(job, session, transcription);
         String notes = resolveAnalysisNotes(job, session);
 
-        job = jobService.markStage(message.jobId(), JobStatus.RUNNING_NLP, 45, "NLP stage started.");
+        JobEntity baseJob = job;
+        jobService.markStage(message.jobId(), JobStatus.RUNNING_NLP, 45, "NLP stage started.");
+        CompletableFuture<ReportAnalysisResponse> nlpFuture = CompletableFuture.supplyAsync(
+            () -> runNlpStage(baseJob, whisperJson, pitchType, targetDurationSec, notes),
+            analysisExecutor
+        );
+
+        jobService.markStage(message.jobId(), JobStatus.RUNNING_VOICE, 65, "Voice stage started.");
+        CompletableFuture<VoiceStageResult> voiceFuture = CompletableFuture.supplyAsync(
+            () -> runVoiceStage(baseJob, upload, asrArtifact),
+            analysisExecutor
+        );
+
+        ReportAnalysisResponse analysis = nlpFuture.join();
+        VoiceStageResult voiceStage = voiceFuture.join();
+
+        job = jobService.markStage(message.jobId(), JobStatus.RUNNING_REPORT, 92, "Report stage started.");
+        VoiceMetrics voiceMetrics = buildVoiceMetrics(transcription, analysis, voiceStage.analysis());
+        ReportGenerationResult result = buildReportResult(analysis, voiceMetrics);
+        byte[] pdf = pdfReportGenerator.generate(session.getTitle(), result, analysis, voiceStage.analysis());
+        ArtifactEntity pdfArtifact = artifactService.storeArtifact(
+            job,
+            ArtifactType.REPORT_PDF,
+            "application/pdf",
+            pdf,
+            Map.of("stage", "REPORT")
+        );
+        upsertReport(job, pdfArtifact.getId(), result);
+        jobService.markStageCompleted(job.getId(), JobStatus.RUNNING_REPORT, 98, "Report generated.", Map.of());
+        jobService.markDone(job.getId());
+    }
+
+    private ReportAnalysisResponse runNlpStage(
+        JobEntity job,
+        Map<String, Object> whisperJson,
+        String pitchType,
+        int targetDurationSec,
+        String notes
+    ) {
         log.info(
             "Submitting jobId={} to report service with pitchType={} targetDurationSec={}",
             job.getId(),
@@ -190,44 +242,82 @@ public class JobWorker {
             "NLP stage completed.",
             buildNlpStageMetadata(analysis)
         );
-
-        job = jobService.markStage(message.jobId(), JobStatus.RUNNING_VOICE, 75, "Voice stage started.");
-        VoiceMetrics voiceMetrics = buildVoiceMetrics(transcription, analysis);
-        byte[] voice = jsonBytes(Map.of(
-            "paceWpm", voiceMetrics.paceWpm(),
-            "confidence", voiceMetrics.confidence(),
-            "clarity", voiceMetrics.clarity(),
-            "fillerWordsCount", voiceMetrics.fillerWordsCount()
-        ));
-        artifactService.storeArtifact(job, ArtifactType.VOICE_METRICS_JSON, "application/json", voice, Map.of(
-            "stage", "VOICE"
-        ));
-        jobService.markStageCompleted(job.getId(), JobStatus.RUNNING_VOICE, 85, "Voice stage completed.", Map.of(
-            "paceWpm", voiceMetrics.paceWpm(),
-            "fillerWordsCount", voiceMetrics.fillerWordsCount()
-        ));
-
-        job = jobService.markStage(message.jobId(), JobStatus.RUNNING_REPORT, 92, "Report stage started.");
-        ReportGenerationResult result = buildReportResult(analysis, voiceMetrics);
-        byte[] pdf = pdfReportGenerator.generate(session.getTitle(), result, analysis);
-        ArtifactEntity pdfArtifact = artifactService.storeArtifact(
-            job,
-            ArtifactType.REPORT_PDF,
-            "application/pdf",
-            pdf,
-            Map.of("stage", "REPORT")
-        );
-        upsertReport(job, pdfArtifact.getId(), result);
-        jobService.markStageCompleted(job.getId(), JobStatus.RUNNING_REPORT, 98, "Report generated.", Map.of());
-        jobService.markDone(job.getId());
+        return analysis;
     }
 
-    private AsrTranscription loadAsrTranscription(PostAsrJobMessage message) {
+
+ /*
+  * @app.post("/analyze", response_model=AnalysisResponse,response_model_by_alias=True)
+  * async def analyze(
+  * session_id: str = Form(...),
+  * audio: UploadFile = File(...),
+  * whisper_json: UploadFile = File(...),
+  * ):
+  */
+
+    private VoiceStageResult runVoiceStage(JobEntity job, UploadEntity upload, ArtifactEntity asrArtifact) {
+        try {
+            StoredObject storedAudio = storageService.getObject(upload.getBucketName(), upload.getObjectKey());
+            if (storedAudio == null || storedAudio.content() == null || storedAudio.content().length == 0) {
+                throw new IllegalStateException("Audio upload is missing in object storage.");
+            }
+            StoredObject storedTranscript = storageService.getObject(asrArtifact.getBucketName(), asrArtifact.getObjectKey());
+            if (storedTranscript == null || storedTranscript.content() == null || storedTranscript.content().length == 0) {
+                throw new IllegalStateException("ASR transcript artifact content is missing in object storage.");
+            }
+            VoiceAnalysisResponse voiceAnalysis = voiceAnalysisClient.analyze(new VoiceAnalysisRequest(
+                job.getSessionId().toString(),
+                upload.getOriginalFilename(),
+                upload.getContentType(),
+                storedAudio.content(),
+                storedTranscript.content()
+            ));
+            artifactService.storeArtifact(job, ArtifactType.VOICE_ANALYSIS_JSON, "application/json", jsonBytes(voiceAnalysis), Map.of(
+                "stage", "VOICE_ANALYSIS",
+                "source", "speechgym-voice-analyzer",
+                "model", voiceModelName(voiceAnalysis),
+                "segmentsUsed", voiceSegmentsUsed(voiceAnalysis),
+                "status", voiceAnalysis.isAvailable() ? "OK" : "FAILED"
+            ));
+            jobService.markStageCompleted(job.getId(), JobStatus.RUNNING_VOICE, 85, "Voice stage completed.", Map.of(
+                "segmentsUsed", voiceSegmentsUsed(voiceAnalysis),
+                "status", voiceAnalysis.isAvailable() ? "OK" : "FAILED"
+            ));
+            return new VoiceStageResult(voiceAnalysis);
+        }
+        catch (Exception exception) {
+            log.warn("Voice analysis failed jobId={}. Continuing without voice section.", job.getId(), exception);
+            VoiceAnalysisResponse unavailable = VoiceAnalysisResponse.unavailable(
+                job.getSessionId().toString(),
+                "VOICE_ANALYSIS_FAILED",
+                safeErrorMessage(exception)
+            );
+            artifactService.storeArtifact(job, ArtifactType.VOICE_ANALYSIS_JSON, "application/json", jsonBytes(unavailable), Map.of(
+                "stage", "VOICE_ANALYSIS",
+                "source", "speechgym-voice-analyzer",
+                "model", "WavLM",
+                "segmentsUsed", 0,
+                "status", "FAILED",
+                "errorCode", "VOICE_ANALYSIS_FAILED"
+            ));
+            jobService.markStageCompleted(job.getId(), JobStatus.RUNNING_VOICE, 85, "Voice stage completed with warning.", Map.of(
+                "status", "FAILED",
+                "errorCode", "VOICE_ANALYSIS_FAILED"
+            ));
+            return new VoiceStageResult(unavailable);
+        }
+    }
+
+    private ArtifactEntity loadAsrArtifact(PostAsrJobMessage message) {
         ArtifactEntity artifact = artifactRepository.findById(message.asrArtifactId())
             .orElseThrow(() -> new IllegalStateException("ASR transcript artifact is missing."));
         if (!message.jobId().equals(artifact.getJobId())) {
             throw new IllegalStateException("ASR transcript artifact belongs to another job.");
         }
+        return artifact;
+    }
+
+    private AsrTranscription readAsrTranscription(ArtifactEntity artifact) {
         StoredObject storedTranscript = storageService.getObject(artifact.getBucketName(), artifact.getObjectKey());
         if (storedTranscript == null || storedTranscript.content() == null || storedTranscript.content().length == 0) {
             throw new IllegalStateException("ASR transcript artifact content is missing in object storage.");
@@ -279,7 +369,7 @@ public class JobWorker {
         );
     }
 
-    private VoiceMetrics buildVoiceMetrics(AsrTranscription transcription, ReportAnalysisResponse analysis) {
+    private VoiceMetrics buildFallbackVoiceMetrics(AsrTranscription transcription, ReportAnalysisResponse analysis) {
         List<String> tokens = tokenizeWords(transcription.text());
         int wordCount = tokens.size();
         int fillerWordsCount = countFillerWords(tokens);
@@ -292,6 +382,51 @@ public class JobWorker {
         int clarity = clamp(86 + strengthBoost - blockerPenalty - fillerPenalty - pacePenalty, 45, 98);
         int confidence = clamp(82 + strengthBoost - blockerPenalty - Math.min(12, fillerWordsCount) - (pacePenalty / 2), 45, 96);
         return new VoiceMetrics(paceWpm, fillerWordsCount, clarity, confidence);
+    }
+
+    private VoiceMetrics buildVoiceMetrics(
+        AsrTranscription transcription,
+        ReportAnalysisResponse analysis,
+        VoiceAnalysisResponse voiceAnalysis
+    ) {
+        VoiceMetrics fallback = buildFallbackVoiceMetrics(transcription, analysis);
+        if (voiceAnalysis == null || !voiceAnalysis.isAvailable()) {
+            return fallback;
+        }
+        Integer clarity = metricScore(voiceAnalysis, "clarity");
+        Integer confidence = metricScore(voiceAnalysis, "confidence");
+        Integer paceWpm = paceMetric(voiceAnalysis);
+        return new VoiceMetrics(
+            paceWpm == null ? fallback.paceWpm() : paceWpm,
+            fallback.fillerWordsCount(),
+            clarity == null ? fallback.clarity() : clarity,
+            confidence == null ? fallback.confidence() : confidence
+        );
+    }
+
+    private Integer metricScore(VoiceAnalysisResponse voiceAnalysis, String metricId) {
+        Double mean = metricMean(voiceAnalysis, metricId);
+        if (mean == null) {
+            return null;
+        }
+        return clamp((int) Math.round(mean * 100.0d), 0, 100);
+    }
+
+    private Integer paceMetric(VoiceAnalysisResponse voiceAnalysis) {
+        Double mean = metricMean(voiceAnalysis, "pace");
+        if (mean == null || mean <= 0.0d) {
+            return null;
+        }
+        return Math.max(0, (int) Math.round(mean));
+    }
+
+    private Double metricMean(VoiceAnalysisResponse voiceAnalysis, String metricId) {
+        for (VoiceAnalysisResponse.Metric metric : voiceAnalysis.metrics()) {
+            if (metricId.equals(metric.id()) && metric.aggregate() != null) {
+                return metric.aggregate().mean();
+            }
+        }
+        return null;
     }
 
     private ReportGenerationResult buildReportResult(ReportAnalysisResponse analysis, VoiceMetrics voiceMetrics) {
@@ -342,6 +477,28 @@ public class JobWorker {
             improvements,
             mergedRecommendations
         );
+    }
+
+    private String voiceModelName(VoiceAnalysisResponse voiceAnalysis) {
+        if (voiceAnalysis == null || voiceAnalysis.diagnostics() == null || voiceAnalysis.diagnostics().model() == null) {
+            return "WavLM";
+        }
+        return voiceAnalysis.diagnostics().model();
+    }
+
+    private int voiceSegmentsUsed(VoiceAnalysisResponse voiceAnalysis) {
+        if (voiceAnalysis == null || voiceAnalysis.diagnostics() == null || voiceAnalysis.diagnostics().segmentsUsed() == null) {
+            return 0;
+        }
+        return voiceAnalysis.diagnostics().segmentsUsed();
+    }
+
+    private String safeErrorMessage(Exception exception) {
+        String message = exception.getMessage();
+        if (message == null || message.isBlank()) {
+            return exception.getClass().getSimpleName();
+        }
+        return message;
     }
 
     private String resolvePitchType(JobEntity job) {
@@ -517,6 +674,11 @@ public class JobWorker {
 
     private int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    private record VoiceStageResult(
+        VoiceAnalysisResponse analysis
+    ) {
     }
 
     private record VoiceMetrics(

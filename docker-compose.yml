@@ -71,8 +71,8 @@ services:
       ASR_DEVICE: cpu
       ASR_COMPUTE_TYPE: int8
       ASR_CPU_THREADS: 2
-      ASR_NUM_WORKERS: 2
-      ASR_MAX_CONCURRENT_TRANSCRIBES: 2
+      ASR_NUM_WORKERS: 1
+      ASR_MAX_CONCURRENT_TRANSCRIBES: 1
       HF_HOME: /models/huggingface
     volumes:
       - asr_model_cache:/models/huggingface
@@ -99,6 +99,36 @@ services:
       timeout: 10s
       retries: 10
 
+  voice-analyzer:
+    build:
+      context: ./speechgym-voice-analyzer
+    container_name: speechgym-voice-analyzer
+    environment:
+      VOICE_ANALYZER_MODEL_NAME: WavLM
+      VOICE_ANALYZER_SAMPLE_RATE: 16000
+      VOICE_ANALYZER_MIN_SEGMENT_SEC: 0.8
+      VOICE_ANALYZER_MAX_SEGMENT_SEC: 20
+      VOICE_ANALYZER_DEVICE: cpu
+      VOICE_ANALYZER_TIMEOUT_SEC: 180
+      VOICE_ANALYZER_ENABLE_WAVLM: "true"
+      VOICE_ANALYZER_TORCH_NUM_THREADS: 1
+      VOICE_ANALYZER_TORCH_INTEROP_THREADS: 1
+      VOICE_ANALYZER_MAX_CONCURRENT_ANALYSES: 1
+      VOICE_ANALYZER_UVICORN_WORKERS: 1
+      OMP_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      NUMEXPR_NUM_THREADS: 1
+      HF_HOME: /models/huggingface
+    volumes:
+      - voice_model_cache:/models/huggingface
+    ports:
+      - "8002:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
   speechgym-api:
     build:
       context: ./speechgym-api
@@ -116,6 +146,7 @@ services:
       APP_STORAGE_MINIO_SECRET_KEY: minioadmin
       APP_ASR_BASE_URL: http://asr-service:8000
       APP_REPORT_BASE_URL: http://speechgym-report-service:8000
+      APP_VOICE_ANALYZER_BASE_URL: http://voice-analyzer:8000
       SPRING_RABBITMQ_LISTENER_SIMPLE_CONCURRENCY: 2
       SPRING_RABBITMQ_LISTENER_SIMPLE_MAX_CONCURRENCY: 2
       SPRING_RABBITMQ_LISTENER_SIMPLE_PREFETCH: 1
@@ -134,8 +165,11 @@ services:
         condition: service_healthy
       speechgym-report-service:
         condition: service_healthy
+      voice-analyzer:
+        condition: service_healthy
 
 volumes:
   postgres_data:
   minio_data:
   asr_model_cache:
+  voice_model_cache:
