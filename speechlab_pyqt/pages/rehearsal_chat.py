@@ -1,4 +1,4 @@
-# pages/rehearsal_chat.py — Rehearsal chat / upload / analysis page
+﻿# pages/rehearsal_chat.py — Rehearsal chat / upload / analysis page
 
 from collections import defaultdict
 from copy import deepcopy
@@ -8,8 +8,8 @@ from PyQt5.QtWidgets import (
     QFrame, QScrollArea, QSizePolicy, QFileDialog, QProgressBar,
     QGridLayout
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QPoint
-from PyQt5.QtGui import QFont, QDragEnterEvent, QDropEvent
+from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QPoint, QLineF, QRectF
+from PyQt5.QtGui import QFont, QDragEnterEvent, QDropEvent, QPainter, QColor, QPen, QPainterPath
 
 from styles import (C, BTN_OUTLINE_SM, BTN_PRIMARY,
                      BTN_WHITE_TRANSPARENT, PROGRESS_STYLE, apply_scroll_area_theme)
@@ -58,7 +58,7 @@ BACKEND_MESSAGE_TRANSLATIONS = {
     'Analysis completed with error.': 'Анализ завершился с ошибкой.',
 }
 BACKEND_MESSAGE_SUBSTRINGS = (
-    ('Connection refused', 'Сервис обработки аудио временно недоступен. Попробуйте снова через несколько секунд.'),
+    ('Connection refused', 'Сервис обработки аудио временно недоступен. Попробуйте снова через несколько secунд.'),
     ('timed out', 'Сервис обработки аудио не ответил вовремя. Попробуйте еще раз.'),
 )
 
@@ -591,12 +591,113 @@ class ReportWidget(QFrame):
         root.addWidget(footer)
 
 
+class VoiceMetricChart(QWidget):
+    def __init__(self, metric: dict, parent=None):
+        super().__init__(parent)
+        self.metric = metric or {}
+        self.setMinimumHeight(170)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        series = [point for point in self.metric.get('series') or [] if self._as_float(point.get('value')) is not None]
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.fillRect(self.rect(), QColor(C['white']))
+        chart = QRectF(42, 18, max(40, self.width() - 62), max(60, self.height() - 48))
+        axis_pen = QPen(QColor(C['slate_200']), 1)
+        painter.setPen(axis_pen)
+        painter.drawRect(chart)
+        if not series:
+            painter.setPen(QColor(C['slate_500']))
+            painter.drawText(chart, Qt.AlignCenter, 'Нет данных')
+            painter.end()
+            return
+
+        values = [self._as_float(point.get('value')) for point in series]
+        times = [self._as_float(point.get('timeSec') if point.get('timeSec') is not None else point.get('time_sec')) or 0.0 for point in series]
+        threshold = self._as_float(self.metric.get('optimalThreshold') if self.metric.get('optimalThreshold') is not None else self.metric.get('optimal_threshold'))
+        unit = str(self.metric.get('unit') or 'score')
+        if unit == 'score':
+            y_min, y_max = 0.0, 1.0
+        else:
+            y_min = min(values + ([threshold] if threshold is not None else []))
+            y_max = max(values + ([threshold] if threshold is not None else []))
+            if y_min == y_max:
+                y_min -= 1.0
+                y_max += 1.0
+            padding = (y_max - y_min) * 0.15
+            y_min -= padding
+            y_max += padding
+        x_min, x_max = min(times), max(times)
+        if x_min == x_max:
+            x_min -= 1.0
+            x_max += 1.0
+
+        def point_xy(index: int, value: float):
+            x = chart.left() + ((times[index] - x_min) / (x_max - x_min)) * chart.width()
+            y = chart.bottom() - ((value - y_min) / (y_max - y_min)) * chart.height()
+            return x, y
+
+        if threshold is not None and y_min <= threshold <= y_max:
+            threshold_y = chart.bottom() - ((threshold - y_min) / (y_max - y_min)) * chart.height()
+            threshold_pen = QPen(QColor(C['amber_600']), 1, Qt.DashLine)
+            painter.setPen(threshold_pen)
+            painter.drawLine(QLineF(chart.left(), threshold_y, chart.right(), threshold_y))
+
+        path = QPainterPath()
+        x0, y0 = point_xy(0, values[0])
+        path.moveTo(x0, y0)
+        for index, value in enumerate(values[1:], start=1):
+            x, y = point_xy(index, value)
+            path.lineTo(x, y)
+        painter.setPen(QPen(QColor(C['indigo_600']), 2))
+        painter.drawPath(path)
+
+        for index, value in enumerate(values):
+            x, y = point_xy(index, value)
+            painter.setBrush(QColor(self._band_color(series[index].get('band'))))
+            painter.setPen(QPen(QColor(C['white']), 1))
+            painter.drawEllipse(QRectF(x - 4, y - 4, 8, 8))
+
+        painter.setPen(QColor(C['slate_500']))
+        painter.drawText(4, int(chart.top() + 8), self._format_value(y_max, unit))
+        painter.drawText(4, int(chart.bottom()), self._format_value(y_min, unit))
+        painter.end()
+
+    @staticmethod
+    def _as_float(value):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _band_color(band):
+        if band in ('good', 'excellent'):
+            return C['green_600']
+        if band == 'ok':
+            return C['blue_600']
+        if band == 'weak':
+            return C['amber_600']
+        return C['red_600']
+
+    @staticmethod
+    def _format_value(value, unit):
+        if unit == 'score':
+            return f'{int(round(value * 100))}%'
+        if unit == 'wpm':
+            return f'{int(round(value))}'
+        return f'{value:.1f}'
+
+
 class PitchReportWidget(QFrame):
     _uid = 0
     TABS = (
         ('passport', 'Паспорт питча'),
         ('newVersion', 'Следующая версия'),
         ('recommendations', 'Рекомендации'),
+        ('voiceAnalysis', 'Голосовой анализ'),
     )
 
     def __init__(self, data: dict, on_download, parent=None):
@@ -712,16 +813,19 @@ class PitchReportWidget(QFrame):
         self._passport_page, self._passport_layout = self._build_page()
         self._new_version_page, self._new_version_layout = self._build_page()
         self._recommendations_page, self._recommendations_layout = self._build_page()
+        self._voice_analysis_page, self._voice_analysis_layout = self._build_page()
         self._tab_pages = {
             'passport': self._passport_page,
             'newVersion': self._new_version_page,
             'recommendations': self._recommendations_page,
+            'voiceAnalysis': self._voice_analysis_page,
         }
         self._active_page = None
 
         self._populate_passport_page()
         self._populate_new_version_page()
         self._populate_recommendations_page()
+        self._populate_voice_analysis_page()
         self._refresh_tab_buttons()
         self._set_active_tab('passport')
         QTimer.singleShot(0, self._sync_active_tab_height)
@@ -1164,7 +1268,123 @@ class PitchReportWidget(QFrame):
 
 
 
+    def _populate_voice_analysis_page(self):
+        self._clear_layout(self._voice_analysis_layout)
+        voice = self._data.get('voiceAnalysis') or {}
+        if not voice or not voice.get('available'):
+            self._voice_analysis_layout.addWidget(
+                self._make_banner(
+                    'Голосовой анализ недоступен',
+                    str(voice.get('errorMessage') or 'Голосовой анализ временно недоступен.'),
+                    tone='warning',
+                )
+            )
+            return
+
+        score = self._score(voice.get('overallVoiceScore'))
+        comment = str(voice.get('shortComment') or '').strip()
+        self._voice_analysis_layout.addWidget(
+            self._make_banner(f'Оценка голоса: {score}/100', comment, tone='info')
+        )
+
+        strengths = [str(item).strip() for item in (voice.get('mainStrengths') or []) if str(item).strip()]
+        risks = [str(item).strip() for item in (voice.get('mainRisks') or []) if str(item).strip()]
+        if strengths:
+            self._voice_analysis_layout.addWidget(self._make_section_card('Сильные стороны голоса', strengths[:4], tone='success'))
+        if risks:
+            self._voice_analysis_layout.addWidget(self._make_section_card('Зоны внимания', risks[:4], tone='warning'))
+
+        metrics = [metric for metric in (voice.get('metrics') or []) if isinstance(metric, dict) and metric.get('available')]
+        for metric in metrics:
+            self._voice_analysis_layout.addWidget(self._make_voice_metric_card(metric))
+
+        issue_items = self._voice_issue_items(metrics)
+        if issue_items:
+            self._voice_analysis_layout.addWidget(
+                self._make_section_card('Проблемные фрагменты', issue_items[:8], tone='danger')
+            )
+
+    def _make_voice_metric_card(self, metric: dict):
+        card = self._make_panel(bg=C['white'], border=C['slate_200'], radius=16)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(18, 16, 18, 18)
+        layout.setSpacing(12)
+
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        title = str(metric.get('title') or metric.get('id') or '').strip()
+        aggregate = metric.get('aggregate') or {}
+        head.addWidget(make_label(title, size=15, weight=QFont.Bold, color=C['slate_900']))
+        head.addStretch()
+        head.addWidget(make_label(self._voice_metric_label(metric), size=13, weight=QFont.DemiBold, color=C['indigo_600']))
+        layout.addLayout(head)
+        layout.addWidget(VoiceMetricChart(metric))
+
+        threshold = metric.get('optimalThreshold') if metric.get('optimalThreshold') is not None else metric.get('optimal_threshold')
+        band = str(aggregate.get('band') or '').strip()
+        caption = f'Порог: {self._format_voice_value(threshold, metric.get("unit"))}'
+        if band:
+            caption += f' / band: {band}'
+        layout.addWidget(make_label(caption, size=12, color=C['slate_500']))
+        return card
+
+    def _voice_issue_items(self, metrics: list[dict]) -> list[str]:
+        items = []
+        for metric in metrics:
+            threshold = self._as_float(metric.get('optimalThreshold') if metric.get('optimalThreshold') is not None else metric.get('optimal_threshold'))
+            if threshold is None:
+                continue
+            higher_is_better = bool(metric.get('higherIsBetter', metric.get('higher_is_better', True)))
+            for point in metric.get('series') or []:
+                value = self._as_float(point.get('value'))
+                if value is None:
+                    continue
+                risky = value < threshold if higher_is_better else value > threshold
+                if risky:
+                    time_sec = self._as_float(point.get('timeSec') if point.get('timeSec') is not None else point.get('time_sec')) or 0
+                    title = str(metric.get('title') or metric.get('id') or '').strip()
+                    items.append(f'{title}: {self._format_time_sec(time_sec)} ({self._format_voice_value(value, metric.get("unit"))})')
+        return items
+
+    def _voice_metric_label(self, metric: dict) -> str:
+        aggregate = metric.get('aggregate') or {}
+        return self._format_voice_value(aggregate.get('mean'), metric.get('unit'))
+
+    @staticmethod
+    def _format_voice_value(value, unit) -> str:
+        value = PitchReportWidget._as_float(value)
+        if value is None:
+            return 'n/a'
+        if unit == 'score':
+            return f'{round(value * 100)}%'
+        if unit == 'wpm':
+            return f'{round(value)} wpm'
+        if unit == 'sec':
+            return f'{value:.1f} sec'
+        return f'{value:.2f}'
+
+    @staticmethod
+    def _format_time_sec(value) -> str:
+        seconds = max(0, int(round(value or 0)))
+        return f'{seconds // 60}:{seconds % 60:02d}'
+
+    @staticmethod
+    def _as_float(value):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _score(value) -> int:
+        try:
+            return max(0, min(int(value), 100))
+        except (TypeError, ValueError):
+            return 0
+
+
 # ── Upload drop zone ───────────────────────────────────────────────────────────
+
 class UploadZone(QFrame):
     file_selected = pyqtSignal(str)
     _uid = 0
@@ -1463,7 +1683,8 @@ class RehearsalChatPage(QWidget):
         self._config['title'] = self._session.get('title') or self._config.get('title', '')
         self._config['goal'] = self._session.get('goal') or self._config.get('goal', '')
         self._apply_session_header(self._session)
-        self._ensure_settings_prompt_visible()
+        if not self._has_attempts:
+            self._ensure_settings_prompt_visible()
         show_toast(self, 'Настройки проекта обновлены.', 'success')
 
     def _settings_update_failed(self, message: str):
@@ -1759,7 +1980,6 @@ class RehearsalChatPage(QWidget):
 
             self._set_state('idle')
             self._add_upload_zone()
-            self._ensure_settings_prompt_visible()
             self._apply_open_scroll_position()
         finally:
             if not self._pending_open_scroll_to_bottom and self._pending_open_scroll_widget is None:
@@ -2209,7 +2429,6 @@ class RehearsalChatPage(QWidget):
         report_widget = self._add_report_widget(report_data or self._build_report_payload(score=0), resolved_report_id)
         self._set_state('idle')
         self._add_upload_zone()
-        self._ensure_settings_prompt_visible()
 
         if show_success_toast:
             show_toast(self, 'Анализ завершен!', 'success')
@@ -2318,6 +2537,7 @@ class RehearsalChatPage(QWidget):
             recommendations_summary=report.get('recommendationsSummary') or [],
             recommendation_details=report.get('recommendationDetails') or [],
             analysis_meta=analysis_meta,
+            voice_analysis=report.get('voiceAnalysis') or {},
         )
 
     def _build_report_payload(
@@ -2333,6 +2553,7 @@ class RehearsalChatPage(QWidget):
         recommendations_summary: list[str] | None = None,
         recommendation_details: list[dict] | None = None,
         analysis_meta: dict | None = None,
+        voice_analysis: dict | None = None,
     ) -> dict:
         strengths = [str(item).strip() for item in (strengths or []) if str(item).strip()]
         blockers = [str(item).strip() for item in (blockers or []) if str(item).strip()]
@@ -2350,6 +2571,7 @@ class RehearsalChatPage(QWidget):
             'nextVersion': self._map_next_version(next_version),
             'recommendationsSummary': recommendations_summary[:7] or recommendations[:7],
             'recommendations': self._map_recommendation_details(recommendation_details),
+            'voiceAnalysis': voice_analysis or {},
         }
         report_data['statusPill'] = self._report_status_label(score)
         report_data['statusSummary'] = self._report_status_summary(score, strengths, blockers)
@@ -2512,7 +2734,8 @@ class RehearsalChatPage(QWidget):
         self._set_state('idle')
         if self._session_id:
             self._add_upload_zone()
-            self._ensure_settings_prompt_visible()
+            if not self._has_attempts:
+                self._ensure_settings_prompt_visible()
         show_toast(self, message, 'error')
 
     def _forget_worker(self, worker):
@@ -2546,3 +2769,4 @@ class RehearsalChatPage(QWidget):
         with open(self._current_pdf_path, 'wb') as pdf_file:
             pdf_file.write(content)
         show_toast(self, 'PDF-отчет успешно скачан', 'success')
+

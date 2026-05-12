@@ -77,6 +77,16 @@ class AsrHttpClientTest {
                 3,
                 Duration.ofSeconds(2),
                 Duration.ofSeconds(10)
+            ),
+            new AppProperties.VoiceAnalyzerProperties(
+                "http://localhost:8002",
+                "/analyze",
+                "/health",
+                Duration.ofSeconds(5),
+                Duration.ofMinutes(3),
+                2,
+                Duration.ofSeconds(2),
+                Duration.ofSeconds(10)
             )
         );
         AsrHttpClient client = new AsrHttpClient(builder.baseUrl("http://localhost:8000").build(), properties);
@@ -142,6 +152,16 @@ class AsrHttpClientTest {
                 Duration.ofSeconds(5),
                 Duration.ofMinutes(10),
                 3,
+                Duration.ofSeconds(2),
+                Duration.ofSeconds(10)
+            ),
+            new AppProperties.VoiceAnalyzerProperties(
+                "http://localhost:8002",
+                "/analyze",
+                "/health",
+                Duration.ofSeconds(5),
+                Duration.ofMinutes(3),
+                2,
                 Duration.ofSeconds(2),
                 Duration.ofSeconds(10)
             )

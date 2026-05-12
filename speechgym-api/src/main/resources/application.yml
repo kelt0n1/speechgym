@@ -97,3 +97,12 @@ app:
     max-attempts: 3
     initial-backoff: PT2S
     max-backoff: PT10S
+  voice-analyzer:
+    base-url: http://localhost:8002
+    analyze-path: /analyze
+    health-path: /health
+    connect-timeout: PT5S
+    read-timeout: PT10M
+    max-attempts: 2
+    initial-backoff: PT2S
+    max-backoff: PT10S

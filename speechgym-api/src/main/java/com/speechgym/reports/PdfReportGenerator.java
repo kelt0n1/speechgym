@@ -22,6 +22,8 @@ import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.springframework.stereotype.Service;
 
+import com.speechgym.voice.VoiceAnalysisResponse;
+
 @Service
 public class PdfReportGenerator {
     private static final PDRectangle PAGE_SIZE = PDRectangle.A4;
@@ -61,11 +63,20 @@ public class PdfReportGenerator {
     }
 
     public byte[] generate(String sessionTitle, ReportGenerationResult result, ReportAnalysisResponse analysis) {
+        return generate(sessionTitle, result, analysis, null);
+    }
+
+    public byte[] generate(
+        String sessionTitle,
+        ReportGenerationResult result,
+        ReportAnalysisResponse analysis,
+        VoiceAnalysisResponse voiceAnalysis
+    ) {
         try (PDDocument document = new PDDocument();
              ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
             PdfFonts fonts = loadFonts(document);
             ReportPdfWriter writer = new ReportPdfWriter(document, fonts);
-            writer.render(sessionTitle, result, analysis);
+            writer.render(sessionTitle, result, analysis, voiceAnalysis);
             document.save(outputStream);
             return outputStream.toByteArray();
         }
@@ -140,12 +151,18 @@ public class PdfReportGenerator {
             this.fonts = fonts;
         }
 
-        void render(String sessionTitle, ReportGenerationResult result, ReportAnalysisResponse analysis) throws IOException {
+        void render(
+            String sessionTitle,
+            ReportGenerationResult result,
+            ReportAnalysisResponse analysis,
+            VoiceAnalysisResponse voiceAnalysis
+        ) throws IOException {
             startPage();
             renderHero(sessionTitle);
             renderPassport(result, analysis);
             renderNextVersion(analysis);
             renderRecommendations(result, analysis);
+            renderVoiceAnalysis(voiceAnalysis);
             closePage();
         }
 
@@ -224,6 +241,114 @@ public class PdfReportGenerator {
             for (ReportAnalysisResponse.RecommendationChange change : changes) {
                 renderRecommendationChange(change);
             }
+        }
+
+        private void renderVoiceAnalysis(VoiceAnalysisResponse voiceAnalysis) throws IOException {
+            sectionTitle("Voice analysis");
+            if (voiceAnalysis == null || !voiceAnalysis.isAvailable()) {
+                String message = voiceAnalysis != null && !blank(voiceAnalysis.message())
+                    ? voiceAnalysis.message()
+                    : "Voice analysis is temporarily unavailable.";
+                renderBanner("Voice analysis unavailable", message, AMBER_50, AMBER_200, AMBER_700);
+                return;
+            }
+
+            VoiceAnalysisResponse.Summary summary = voiceAnalysis.summary();
+            int score = summary == null || summary.overallVoiceScore() == null ? 0 : summary.overallVoiceScore();
+            String comment = summary == null ? "" : fallback(summary.shortComment(), "");
+            renderBanner("Voice score: " + score + "/100", comment, INDIGO_50, INDIGO_200, INDIGO_600);
+
+            List<MetricCard> cards = voiceAnalysis.metrics().stream()
+                .filter(metric -> metric.aggregate() != null && metric.aggregate().mean() != null)
+                .limit(4)
+                .map(metric -> new MetricCard(
+                    fallback(metric.title(), metric.id()),
+                    metricValue(metric),
+                    bandColor(metric.aggregate().band())
+                ))
+                .toList();
+            if (!cards.isEmpty()) {
+                renderMetricCards(cards);
+            }
+
+            List<String> risks = voiceRiskTimestamps(voiceAnalysis);
+            if (!risks.isEmpty()) {
+                renderListCard("Segments below target threshold", risks, RED_50, RED_200, RED_700);
+            }
+            else if (summary != null && !summary.mainRisks().isEmpty()) {
+                renderListCard("Focus areas", summary.mainRisks(), AMBER_50, AMBER_200, AMBER_700);
+            }
+        }
+
+        private List<String> voiceRiskTimestamps(VoiceAnalysisResponse voiceAnalysis) {
+            List<String> risks = new ArrayList<>();
+            for (VoiceAnalysisResponse.Metric metric : voiceAnalysis.metrics()) {
+                if (metric.optimalThreshold() == null || metric.series() == null) {
+                    continue;
+                }
+                boolean higherIsBetter = !Boolean.FALSE.equals(metric.higherIsBetter());
+                for (VoiceAnalysisResponse.Point point : metric.series()) {
+                    if (point.value() == null || point.timeSec() == null) {
+                        continue;
+                    }
+                    boolean risky = higherIsBetter
+                        ? point.value() < metric.optimalThreshold()
+                        : point.value() > metric.optimalThreshold();
+                    if (risky) {
+                        risks.add(fallback(metric.title(), metric.id()) + ": " + formatTime(point.timeSec()) + " (" + formatValue(point.value(), metric.unit()) + ")");
+                    }
+                    if (risks.size() >= 8) {
+                        return risks;
+                    }
+                }
+            }
+            return risks;
+        }
+
+        private String metricValue(VoiceAnalysisResponse.Metric metric) {
+            Double mean = metric.aggregate().mean();
+            if (mean == null) {
+                return "n/a";
+            }
+            String band = blank(metric.aggregate().band()) ? "" : " / " + metric.aggregate().band();
+            return formatValue(mean, metric.unit()) + band;
+        }
+
+        private String formatValue(Double value, String unit) {
+            if (value == null) {
+                return "n/a";
+            }
+            if ("score".equals(unit)) {
+                return Math.round(value * 100.0d) + "%";
+            }
+            if ("wpm".equals(unit)) {
+                return Math.round(value) + " wpm";
+            }
+            if ("sec".equals(unit)) {
+                return String.format(Locale.ROOT, "%.1f sec", value);
+            }
+            return String.format(Locale.ROOT, "%.2f", value);
+        }
+
+        private String formatTime(Double seconds) {
+            if (seconds == null || seconds < 0) {
+                return "0:00";
+            }
+            int rounded = (int) Math.round(seconds);
+            return (rounded / 60) + ":" + String.format(Locale.ROOT, "%02d", rounded % 60);
+        }
+
+        private Color bandColor(String band) {
+            if ("excellent".equals(band) || "good".equals(band)) {
+                return GREEN_700;
+            }
+            if ("ok".equals(band)) {
+                return INDIGO_600;
+            }
+            if ("weak".equals(band)) {
+                return AMBER_700;
+            }
+            return RED_700;
         }
 
         private void renderMetricCards(List<MetricCard> cards) throws IOException {

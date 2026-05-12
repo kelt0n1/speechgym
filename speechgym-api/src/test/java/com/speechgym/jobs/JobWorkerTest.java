@@ -37,6 +37,9 @@ import com.speechgym.storage.StorageService;
 import com.speechgym.storage.StoredObject;
 import com.speechgym.uploads.UploadEntity;
 import com.speechgym.uploads.UploadService;
+import com.speechgym.voice.VoiceAnalysisClient;
+import com.speechgym.voice.VoiceAnalysisRequest;
+import com.speechgym.voice.VoiceAnalysisResponse;
 
 @ExtendWith(MockitoExtension.class)
 class JobWorkerTest {
@@ -54,6 +57,9 @@ class JobWorkerTest {
 
     @Mock
     private SpeechReportClient speechReportClient;
+
+    @Mock
+    private VoiceAnalysisClient voiceAnalysisClient;
 
     @Mock
     private ArtifactService artifactService;
@@ -82,13 +88,15 @@ class JobWorkerTest {
             storageService,
             asrClient,
             speechReportClient,
+            voiceAnalysisClient,
             artifactService,
             artifactRepository,
             jobPublisher,
             reportRepository,
             sessionRepository,
             pdfReportGenerator,
-            objectMapper
+            objectMapper,
+            Runnable::run
         );
 
         UUID jobId = UUID.randomUUID();
@@ -123,7 +131,7 @@ class JobWorkerTest {
 
         when(jobService.markStage(eq(jobId), eq(JobStatus.RUNNING_ASR), eq(15), any())).thenReturn(job);
         when(jobService.markStage(eq(jobId), eq(JobStatus.RUNNING_NLP), eq(45), any())).thenReturn(job);
-        when(jobService.markStage(eq(jobId), eq(JobStatus.RUNNING_VOICE), eq(75), any())).thenReturn(job);
+        when(jobService.markStage(eq(jobId), eq(JobStatus.RUNNING_VOICE), eq(65), any())).thenReturn(job);
         when(jobService.markStage(eq(jobId), eq(JobStatus.RUNNING_REPORT), eq(92), any())).thenReturn(job);
         when(uploadService.getUploadForWorker(uploadId)).thenReturn(upload);
         when(storageService.getObject(upload.getBucketName(), upload.getObjectKey()))
@@ -175,6 +183,50 @@ class JobWorkerTest {
                 ),
                 new ReportAnalysisResponse.Meta("investor_pitch", "ru", 420, 1.2, "0:01", 100, true, "GigaChat-Max")
             ));
+        when(voiceAnalysisClient.analyze(any()))
+            .thenReturn(new VoiceAnalysisResponse(
+                "1.0",
+                sessionId.toString(),
+                true,
+                new VoiceAnalysisResponse.AudioInfo(1.2, 16000, 1),
+                new VoiceAnalysisResponse.Summary(82, List.of("Stable energy"), List.of(), "Voice is stable."),
+                List.of(
+                    new VoiceAnalysisResponse.Metric(
+                        "clarity",
+                        "Clarity",
+                        "score",
+                        true,
+                        0.68,
+                        true,
+                        new VoiceAnalysisResponse.Aggregate(0.82, 0.8, 0.84, "good"),
+                        List.of()
+                    ),
+                    new VoiceAnalysisResponse.Metric(
+                        "confidence",
+                        "Confidence",
+                        "score",
+                        true,
+                        0.70,
+                        true,
+                        new VoiceAnalysisResponse.Aggregate(0.80, 0.78, 0.82, "good"),
+                        List.of()
+                    ),
+                    new VoiceAnalysisResponse.Metric(
+                        "pace",
+                        "Pace",
+                        "wpm",
+                        true,
+                        145.0,
+                        false,
+                        new VoiceAnalysisResponse.Aggregate(100.0, 100.0, 100.0, "ok"),
+                        List.of()
+                    )
+                ),
+                List.of(),
+                new VoiceAnalysisResponse.Diagnostics(1, 1, 0, "WavLM", 25),
+                null,
+                null
+            ));
         when(reportRepository.findByJobId(jobId)).thenReturn(Optional.empty());
         when(jobService.getJobForWorker(jobId)).thenReturn(job);
         when(artifactRepository.findById(storedArtifact.getId())).thenReturn(Optional.of(storedArtifact));
@@ -191,7 +243,7 @@ class JobWorkerTest {
                 ))
             )), "application/json", 128));
         when(sessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
-        when(pdfReportGenerator.generate(eq("Demo session"), any(), any()))
+        when(pdfReportGenerator.generate(eq("Demo session"), any(), any(), any()))
             .thenReturn("pdf".getBytes(StandardCharsets.UTF_8));
         when(artifactService.storeArtifact(eq(job), any(), any(), any(), any())).thenReturn(storedArtifact);
 
@@ -221,6 +273,14 @@ class JobWorkerTest {
         );
         assertThat(whisperCaptor.getValue()).containsEntry("language", "ru");
         assertThat(whisperCaptor.getValue().get("text")).isEqualTo("privet mir");
+        ArgumentCaptor<VoiceAnalysisRequest> voiceRequestCaptor = ArgumentCaptor.forClass(VoiceAnalysisRequest.class);
+        verify(voiceAnalysisClient).analyze(voiceRequestCaptor.capture());
+        VoiceAnalysisRequest voiceRequest = voiceRequestCaptor.getValue();
+        assertThat(voiceRequest.sessionId()).isEqualTo(sessionId.toString());
+        assertThat(voiceRequest.filename()).isEqualTo("demo.wav");
+        assertThat(voiceRequest.contentType()).isEqualTo("audio/wav");
+        assertThat(new String(voiceRequest.audioBytes(), StandardCharsets.UTF_8)).isEqualTo("audio-bytes");
+        assertThat(new String(voiceRequest.whisperJsonBytes(), StandardCharsets.UTF_8)).contains("\"language\":\"ru\"");
         verify(jobService).markDone(jobId);
     }
 }

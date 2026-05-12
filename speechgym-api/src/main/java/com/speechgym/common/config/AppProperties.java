@@ -12,7 +12,8 @@ public record AppProperties(
     RabbitProperties rabbit,
     StorageProperties storage,
     AsrProperties asr,
-    ReportProperties report
+    ReportProperties report,
+    VoiceAnalyzerProperties voiceAnalyzer
 ) {
     public record IdempotencyProperties(Duration ttl) {
     }
@@ -65,6 +66,18 @@ public record AppProperties(
     public record ReportProperties(
         String baseUrl,
         String reportPath,
+        String healthPath,
+        Duration connectTimeout,
+        Duration readTimeout,
+        int maxAttempts,
+        Duration initialBackoff,
+        Duration maxBackoff
+    ) {
+    }
+
+    public record VoiceAnalyzerProperties(
+        String baseUrl,
+        String analyzePath,
         String healthPath,
         Duration connectTimeout,
         Duration readTimeout,
