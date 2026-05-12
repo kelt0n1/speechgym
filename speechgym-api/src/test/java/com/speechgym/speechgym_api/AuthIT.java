@@ -3,6 +3,7 @@ package com.speechgym.speechgym_api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -41,7 +42,8 @@ class AuthIT extends AbstractIntegrationTest {
                     }
                     """))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.email").value("auth@example.com"));
+            .andExpect(jsonPath("$.email").value("auth@example.com"))
+            .andExpect(jsonPath("$.theme").value("light"));
 
         mockMvc.perform(post("/api/v1/auth/refresh")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -56,8 +58,44 @@ class AuthIT extends AbstractIntegrationTest {
         mockMvc.perform(get("/api/v1/me").header("Authorization", "Bearer " + accessToken))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.email").value("auth@example.com"))
+            .andExpect(jsonPath("$.fullName").value("Auth User"))
+            .andExpect(jsonPath("$.profileBio").value(""))
+            .andExpect(jsonPath("$.avatarUrl").value(""))
+            .andExpect(jsonPath("$.theme").value("light"))
             .andExpect(jsonPath("$.subscriptionPlan").value("FREE"))
             .andExpect(jsonPath("$.subscriptionActive").value(true));
+    }
+
+    @Test
+    void updateMePersistsProfileSettings() throws Exception {
+        String accessToken = registerAndLogin("profile-settings@example.com");
+
+        mockMvc.perform(patch("/api/v1/me")
+                .header("Authorization", "Bearer " + accessToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "email":"updated-profile@example.com",
+                      "fullName":"Updated User",
+                      "profileBio":"Founder and speaker",
+                      "avatarUrl":"C:/Users/Alex/Pictures/avatar.png",
+                      "theme":"dark"
+                    }
+                    """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.email").value("updated-profile@example.com"))
+            .andExpect(jsonPath("$.fullName").value("Updated User"))
+            .andExpect(jsonPath("$.profileBio").value("Founder and speaker"))
+            .andExpect(jsonPath("$.avatarUrl").value("C:/Users/Alex/Pictures/avatar.png"))
+            .andExpect(jsonPath("$.theme").value("dark"));
+
+        mockMvc.perform(get("/api/v1/me").header("Authorization", "Bearer " + accessToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.email").value("updated-profile@example.com"))
+            .andExpect(jsonPath("$.fullName").value("Updated User"))
+            .andExpect(jsonPath("$.profileBio").value("Founder and speaker"))
+            .andExpect(jsonPath("$.avatarUrl").value("C:/Users/Alex/Pictures/avatar.png"))
+            .andExpect(jsonPath("$.theme").value("dark"));
     }
 
     @Test

@@ -2,12 +2,12 @@
 
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QCheckBox, QFrame, QSizePolicy
+    QLineEdit
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QTimer
+from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QFont
 
-from styles import C, BTN_PRIMARY, INPUT_STYLE, CHECKBOX_STYLE
+from styles import C, BTN_PRIMARY, INPUT_STYLE
 from api_client import ApiWorker, api
 from widgets import Card, IconBox, make_label, show_toast
 
@@ -80,17 +80,9 @@ class LoginPage(QWidget):
         self.email_input.setFixedHeight(44)
         card_layout.addWidget(self.email_input)
 
-        # Password row header
-        pw_header = QHBoxLayout()
-        pw_header.addWidget(make_label('Пароль', size=14, weight=QFont.Medium,
-                                       color=C['slate_700']))
-        pw_header.addStretch()
-        forgot = QLabel('<a href="#" style="color:#4F46E5; text-decoration:none;">Забыли пароль?</a>')
-        forgot.setStyleSheet('background: transparent; border: none;')
-        forgot.setOpenExternalLinks(False)
-        forgot.setTextFormat(Qt.RichText)
-        pw_header.addWidget(forgot)
-        card_layout.addLayout(pw_header)
+        # Password
+        card_layout.addWidget(make_label('Пароль', size=14, weight=QFont.Medium,
+                                         color=C['slate_700']))
 
         self.pw_input = QLineEdit()
         self.pw_input.setPlaceholderText('••••••••')
@@ -98,11 +90,6 @@ class LoginPage(QWidget):
         self.pw_input.setStyleSheet(INPUT_STYLE)
         self.pw_input.setFixedHeight(44)
         card_layout.addWidget(self.pw_input)
-
-        # Remember me
-        self.remember = QCheckBox('Запомнить меня на 30 дней')
-        self.remember.setStyleSheet(CHECKBOX_STYLE)
-        card_layout.addWidget(self.remember)
 
         # Submit button
         self.btn_submit = QPushButton('Войти')

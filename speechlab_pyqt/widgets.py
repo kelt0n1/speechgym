@@ -5,7 +5,9 @@ from PyQt5.QtWidgets import (
     QGraphicsDropShadowEffect, QSizePolicy, QScrollArea
 )
 from PyQt5.QtCore import Qt, QRect, QTimer, pyqtSignal, QPoint
-from PyQt5.QtGui import QPainter, QColor, QBrush, QPen, QFont, QLinearGradient
+from PyQt5.QtGui import (
+    QPainter, QColor, QBrush, QPen, QFont, QLinearGradient, QPixmap, QPainterPath
+)
 
 from styles import C
 
@@ -47,9 +49,11 @@ class AvatarLabel(QWidget):
     """Circular avatar showing initials."""
 
     def __init__(self, initials='?', size=48,
-                 bg=None, fg=None, border=None, parent=None):
+                 bg=None, fg=None, border=None, parent=None, image_path=''):
         super().__init__(parent)
         self.initials = initials
+        self._image_path = ''
+        self._pixmap = QPixmap()
         bg = bg or C['indigo_100']
         fg = fg or C['indigo_700']
         border = border or C['indigo_200']
@@ -57,6 +61,13 @@ class AvatarLabel(QWidget):
         self._fg = QColor(fg)
         self._border = QColor(border)
         self.setFixedSize(size, size)
+        self.set_image(image_path)
+
+    def set_image(self, image_path: str = ''):
+        self._image_path = str(image_path or '').strip()
+        pixmap = QPixmap(self._image_path) if self._image_path else QPixmap()
+        self._pixmap = pixmap if not pixmap.isNull() else QPixmap()
+        self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -66,6 +77,19 @@ class AvatarLabel(QWidget):
         p.setBrush(QBrush(self._bg))
         p.setPen(QPen(self._border, 2))
         p.drawEllipse(r)
+        if not self._pixmap.isNull():
+            path = QPainterPath()
+            path.addEllipse(r)
+            p.setClipPath(path)
+            scaled = self._pixmap.scaled(r.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            x = r.x() + (r.width() - scaled.width()) // 2
+            y = r.y() + (r.height() - scaled.height()) // 2
+            p.drawPixmap(x, y, scaled)
+            p.setClipping(False)
+            p.setPen(QPen(self._border, 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(r)
+            return
         p.setPen(QPen(self._fg))
         fs = max(self.width() // 4, 8)
         p.setFont(QFont('Segoe UI', fs, QFont.Bold))

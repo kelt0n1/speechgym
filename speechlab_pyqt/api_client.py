@@ -23,6 +23,9 @@ class ApiClient:
         "currentPassword": "Текущий пароль",
         "newPassword": "Новый пароль",
         "fullName": "Имя и фамилия",
+        "profileBio": "О себе",
+        "avatarUrl": "Фото",
+        "theme": "Тема",
         "title": "Название",
         "goal": "Цель",
         "scenario": "Сценарий",
@@ -114,6 +117,28 @@ class ApiClient:
         self.user = self._request("GET", "/me")
         return self.user
 
+    def update_profile(
+        self,
+        *,
+        email: str,
+        full_name: str,
+        profile_bio: str,
+        avatar_url: str,
+        theme: str,
+    ) -> dict[str, Any]:
+        self.user = self._request(
+            "PATCH",
+            "/me",
+            json={
+                "email": email,
+                "fullName": full_name,
+                "profileBio": profile_bio,
+                "avatarUrl": avatar_url,
+                "theme": "dark" if str(theme).lower().strip() == "dark" else "light",
+            },
+        )
+        return self.user
+
     def delete_account(self) -> None:
         self._request("DELETE", "/me", expect_json=False)
         self.clear_auth()
@@ -197,6 +222,9 @@ class ApiClient:
             "userId": data.get("userId"),
             "email": data.get("email"),
             "fullName": data.get("fullName"),
+            "profileBio": data.get("profileBio") or "",
+            "avatarUrl": data.get("avatarUrl") or "",
+            "theme": "dark" if str(data.get("theme")).lower().strip() == "dark" else "light",
             "role": data.get("role"),
         }
 

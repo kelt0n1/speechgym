@@ -1,9 +1,11 @@
 # pages/settings_page.py — Settings page
 
+import os
+
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QLineEdit, QTextEdit, QFrame, QScrollArea,
-    QSizePolicy, QDialog, QDialogButtonBox
+    QSizePolicy, QDialog, QDialogButtonBox, QFileDialog
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QTimer
 from PyQt5.QtGui import QFont
@@ -13,6 +15,9 @@ from styles import (C, BTN_PRIMARY, BTN_OUTLINE, BTN_OUTLINE_SM,
                     INPUT_STYLE, TEXTAREA_STYLE, apply_scroll_area_theme)
 from widgets import Card, AvatarLabel, Separator, Switch, make_label, show_toast
 from api_client import ApiWorker, api
+
+AVATAR_MAX_SIZE_BYTES = 2 * 1024 * 1024
+AVATAR_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.gif')
 
 
 class ConfirmDeleteDialog(QDialog):
@@ -67,6 +72,7 @@ class SettingsPage(QWidget):
             'productUpdates': True,
         }
         self._theme_dark = False
+        self._avatar_url = ''
         self._saving = False
         self._workers = []
         self._build()
@@ -81,6 +87,10 @@ class SettingsPage(QWidget):
                 self.theme_switch.blockSignals(True)
                 self.theme_switch.setChecked(self._theme_dark)
                 self.theme_switch.blockSignals(False)
+        if api.user:
+            self._populate_profile(api.user)
+        if api.has_auth():
+            self._load_profile()
 
     def _build(self):
         root = QVBoxLayout(self)
@@ -186,19 +196,21 @@ class SettingsPage(QWidget):
         # Avatar row
         av_row = QHBoxLayout()
         av_row.setSpacing(20)
-        avatar = AvatarLabel('JS', size=80,
-                             bg=C['indigo_100'], fg=C['indigo_700'],
-                             border=C['indigo_200'])
+        self.avatar = AvatarLabel('?', size=80,
+                                  bg=C['indigo_100'], fg=C['indigo_700'],
+                                  border=C['indigo_200'])
         av_info = QVBoxLayout()
         av_info.setSpacing(6)
         btn_photo = QPushButton('Изменить фото')
         btn_photo.setStyleSheet(BTN_OUTLINE_SM)
         btn_photo.setFixedHeight(32)
         btn_photo.setFixedWidth(130)
+        btn_photo.clicked.connect(self._choose_photo)
         av_info.addWidget(btn_photo)
-        av_info.addWidget(make_label('JPG, PNG или GIF. Максимальный размер 2 МБ.',
-                                     size=12, color=C['slate_500']))
-        av_row.addWidget(avatar)
+        self.photo_hint = make_label('JPG, PNG или GIF. Максимальный размер 2 МБ.',
+                                     size=12, color=C['slate_500'])
+        av_info.addWidget(self.photo_hint)
+        av_row.addWidget(self.avatar)
         av_row.addLayout(av_info)
         av_row.addStretch()
         b_lay.addLayout(av_row)
@@ -211,7 +223,8 @@ class SettingsPage(QWidget):
         name_col.setSpacing(8)
         name_col.addWidget(make_label('Имя и фамилия', size=14, weight=QFont.Medium,
                                       color=C['slate_700']))
-        self.name_input = QLineEdit('Иван Иванов')
+        self.name_input = QLineEdit()
+        self.name_input.setPlaceholderText('Имя и фамилия')
         self.name_input.setStyleSheet(INPUT_STYLE)
         self.name_input.setFixedHeight(44)
         name_col.addWidget(self.name_input)
@@ -220,7 +233,8 @@ class SettingsPage(QWidget):
         email_col.setSpacing(8)
         email_col.addWidget(make_label('Электронная почта', size=14, weight=QFont.Medium,
                                        color=C['slate_700']))
-        self.email_input = QLineEdit('ivan@example.ru')
+        self.email_input = QLineEdit()
+        self.email_input.setPlaceholderText('email@example.ru')
         self.email_input.setStyleSheet(INPUT_STYLE)
         self.email_input.setFixedHeight(44)
         email_col.addWidget(self.email_input)
@@ -232,9 +246,8 @@ class SettingsPage(QWidget):
         # Bio
         b_lay.addWidget(make_label('О себе', size=14, weight=QFont.Medium,
                                    color=C['slate_700']))
-        self.bio_input = QTextEdit(
-            'Маркетинг-директор, который развивает навыки публичных выступлений'
-        )
+        self.bio_input = QTextEdit()
+        self.bio_input.setPlaceholderText('Расскажите коротко о себе')
         self.bio_input.setStyleSheet(TEXTAREA_STYLE)
         self.bio_input.setFixedHeight(88)
         b_lay.addWidget(self.bio_input)
@@ -285,12 +298,12 @@ class SettingsPage(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
-        btn_apply = QPushButton('Применить тему')
-        btn_apply.setStyleSheet(BTN_PRIMARY)
-        btn_apply.setFixedHeight(40)
-        btn_apply.setCursor(Qt.PointingHandCursor)
-        btn_apply.clicked.connect(self._apply_theme)
-        btn_row.addWidget(btn_apply)
+        self.btn_apply_theme = QPushButton('Применить тему')
+        self.btn_apply_theme.setStyleSheet(BTN_PRIMARY)
+        self.btn_apply_theme.setFixedHeight(40)
+        self.btn_apply_theme.setCursor(Qt.PointingHandCursor)
+        self.btn_apply_theme.clicked.connect(self._apply_theme)
+        btn_row.addWidget(self.btn_apply_theme)
         b_lay.addLayout(btn_row)
 
         lay.addWidget(body)
@@ -648,6 +661,72 @@ class SettingsPage(QWidget):
         button.setText('🙈' if visible else '👁')
 
     # ── Actions ──────────────────────────────────────────────────────
+    def _load_profile(self):
+        worker = ApiWorker(api.me, self)
+        worker.succeeded.connect(self._profile_loaded)
+        worker.failed.connect(lambda message: show_toast(self, message, 'error'))
+        worker.finished.connect(lambda: self._forget_worker(worker))
+        self._workers.append(worker)
+        worker.start()
+
+    def _profile_loaded(self, user: dict):
+        self._populate_profile(user or {})
+
+    def _populate_profile(self, user: dict):
+        full_name = user.get('fullName') or ''
+        email = user.get('email') or ''
+        self.name_input.setText(full_name)
+        self.email_input.setText(email)
+        self.bio_input.setPlainText(user.get('profileBio') or '')
+        self._avatar_url = user.get('avatarUrl') or ''
+        self.avatar.initials = self._initials(full_name, email)
+        self.avatar.set_image(self._avatar_url)
+        self.photo_hint.setText(self._photo_hint_text(self._avatar_url))
+        theme_name = str(user.get('theme') or '').strip().lower()
+        if theme_name in ('light', 'dark'):
+            self._theme_dark = theme_name == 'dark'
+            self.theme_switch.blockSignals(True)
+            self.theme_switch.setChecked(self._theme_dark)
+            self.theme_switch.blockSignals(False)
+
+    def _choose_photo(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            'Выберите фото профиля',
+            '',
+            'Изображения (*.jpg *.jpeg *.png *.gif);;Все файлы (*)',
+        )
+        if not path:
+            return
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in AVATAR_EXTENSIONS:
+            show_toast(self, 'Выберите изображение JPG, PNG или GIF', 'error')
+            return
+        if os.path.getsize(path) > AVATAR_MAX_SIZE_BYTES:
+            show_toast(self, 'Размер фото должен быть не больше 2 МБ', 'error')
+            return
+        self._avatar_url = path
+        self.avatar.set_image(path)
+        self.photo_hint.setText(self._photo_hint_text(path))
+
+    def _profile_payload(self, theme: str | None = None) -> dict:
+        return {
+            'email': self.email_input.text().strip(),
+            'full_name': self.name_input.text().strip(),
+            'profile_bio': self.bio_input.toPlainText().strip(),
+            'avatar_url': self._avatar_url,
+            'theme': theme or ('dark' if self._theme_dark else 'light'),
+        }
+
+    def _set_profile_busy(self, busy: bool, text: str = 'Сохранение...'):
+        self._saving = busy
+        if hasattr(self, 'btn_save_profile'):
+            self.btn_save_profile.setEnabled(not busy)
+            self.btn_save_profile.setText(text if busy else '💾  Сохранить изменения')
+        if hasattr(self, 'btn_apply_theme'):
+            self.btn_apply_theme.setEnabled(not busy)
+            self.btn_apply_theme.setText(text if busy else 'Применить тему')
+
     def _toggle_password_form(self, visible=None):
         if visible is None:
             visible = not self.password_form.isVisible()
@@ -701,13 +780,23 @@ class SettingsPage(QWidget):
         show_toast(self, message, 'error')
 
     def _save_profile(self):
-        self.btn_save_profile.setText('Сохранение...')
-        self.btn_save_profile.setEnabled(False)
-        QTimer.singleShot(1000, lambda: (
-            self.btn_save_profile.setText('💾  Сохранить изменения'),
-            self.btn_save_profile.setEnabled(True),
-            show_toast(self, 'Данные пользователя успешно обновлены', 'success'),
-        ))
+        self._set_profile_busy(True)
+        payload = self._profile_payload()
+        worker = ApiWorker(lambda: api.update_profile(**payload), self)
+        worker.succeeded.connect(self._profile_saved)
+        worker.failed.connect(self._profile_save_failed)
+        worker.finished.connect(lambda: self._forget_worker(worker))
+        self._workers.append(worker)
+        worker.start()
+
+    def _profile_saved(self, user: dict):
+        self._set_profile_busy(False)
+        self._populate_profile(user or {})
+        show_toast(self, 'Данные пользователя успешно обновлены', 'success')
+
+    def _profile_save_failed(self, message):
+        self._set_profile_busy(False)
+        show_toast(self, message, 'error')
 
     def _save_notifications(self):
         show_toast(self, 'Настройки уведомлений успешно сохранены', 'success')
@@ -717,8 +806,20 @@ class SettingsPage(QWidget):
 
     def _apply_theme(self):
         target_theme = 'dark' if self._theme_dark else 'light'
+        self._set_profile_busy(True, 'Применение...')
+        payload = self._profile_payload(theme=target_theme)
+        worker = ApiWorker(lambda: api.update_profile(**payload), self)
+        worker.succeeded.connect(lambda user, theme=target_theme: self._theme_saved(user, theme))
+        worker.failed.connect(self._profile_save_failed)
+        worker.finished.connect(lambda: self._forget_worker(worker))
+        self._workers.append(worker)
+        worker.start()
+
+    def _theme_saved(self, user: dict, theme: str):
+        self._set_profile_busy(False)
+        self._populate_profile(user or {})
         self.navigate.emit('apply_theme', {
-            'theme': target_theme,
+            'theme': theme,
             'returnPage': 'settings',
         })
 
@@ -748,3 +849,18 @@ class SettingsPage(QWidget):
     def _forget_worker(self, worker):
         if worker in self._workers:
             self._workers.remove(worker)
+
+    @staticmethod
+    def _initials(full_name: str, email: str) -> str:
+        parts = [p for p in (full_name or '').split() if p]
+        if len(parts) >= 2:
+            return (parts[0][0] + parts[1][0]).upper()
+        if parts:
+            return parts[0][:2].upper()
+        return (email[:2] or '?').upper()
+
+    @staticmethod
+    def _photo_hint_text(path: str) -> str:
+        if not path:
+            return 'JPG, PNG или GIF. Максимальный размер 2 МБ.'
+        return f'Выбрано: {path}'

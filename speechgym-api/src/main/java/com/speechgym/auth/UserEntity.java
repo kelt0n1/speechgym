@@ -29,6 +29,15 @@ public class UserEntity extends AbstractAuditableEntity {
     @Column(name = "full_name", nullable = false, length = 120)
     private String fullName;
 
+    @Column(name = "profile_bio", nullable = false, length = 2000)
+    private String profileBio = "";
+
+    @Column(name = "avatar_url", nullable = false, length = 1000)
+    private String avatarUrl = "";
+
+    @Column(nullable = false, length = 16)
+    private String theme = "light";
+
     @Column(nullable = false, length = 32)
     private String role = "USER";
 
@@ -58,6 +67,30 @@ public class UserEntity extends AbstractAuditableEntity {
 
     public void setFullName(String fullName) {
         this.fullName = fullName;
+    }
+
+    public String getProfileBio() {
+        return profileBio;
+    }
+
+    public void setProfileBio(String profileBio) {
+        this.profileBio = profileBio;
+    }
+
+    public String getAvatarUrl() {
+        return avatarUrl;
+    }
+
+    public void setAvatarUrl(String avatarUrl) {
+        this.avatarUrl = avatarUrl;
+    }
+
+    public String getTheme() {
+        return theme;
+    }
+
+    public void setTheme(String theme) {
+        this.theme = theme;
     }
 
     public String getRole() {

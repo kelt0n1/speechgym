@@ -1250,6 +1250,7 @@ class UploadZone(QFrame):
 # ── Main page ─────────────────────────────────────────────────────────────────
 class RehearsalChatPage(QWidget):
     navigate = pyqtSignal(str, object)
+    settings_save_available_changed = pyqtSignal(bool)
 
     def __init__(self):
         super().__init__()
@@ -1420,16 +1421,31 @@ class RehearsalChatPage(QWidget):
         self.btn_edit_settings.setEnabled(bool(self._session_id) and not busy)
         self.btn_edit_settings.setText('Сохранение...' if busy else 'Изменить настройки')
 
+    def _is_analysis_active(self) -> bool:
+        return self._state in ('uploading', 'processing')
+
+    def _set_state(self, state: str):
+        was_save_available = not self._is_analysis_active()
+        self._state = state
+        is_save_available = not self._is_analysis_active()
+        if was_save_available != is_save_available:
+            self.settings_save_available_changed.emit(is_save_available)
+
     def _open_settings_dialog(self):
         if not self._session_id or self._settings_busy:
             return
 
+        save_disabled_reason = 'Сохранение настроек будет доступно после завершения анализа.'
         dialog = SessionSettingsDialog(self, self._session or {
             'title': self.header_title.text(),
             'goal': self.header_sub.text(),
-        }, compact=True)
-        if dialog.exec_() != dialog.Accepted:
-            return
+        }, compact=True, save_enabled=not self._is_analysis_active(), save_disabled_reason=save_disabled_reason)
+        self.settings_save_available_changed.connect(dialog.set_save_enabled)
+        try:
+            if dialog.exec_() != dialog.Accepted:
+                return
+        finally:
+            self.settings_save_available_changed.disconnect(dialog.set_save_enabled)
 
         self._set_settings_busy(True)
         session_id = self._session_id
@@ -1741,7 +1757,7 @@ class RehearsalChatPage(QWidget):
                 self._apply_open_scroll_position()
                 return
 
-            self._state = 'idle'
+            self._set_state('idle')
             self._add_upload_zone()
             self._ensure_settings_prompt_visible()
             self._apply_open_scroll_position()
@@ -1812,7 +1828,7 @@ class RehearsalChatPage(QWidget):
         if hasattr(self, '_prog_timer') and self._prog_timer is not None:
             self._prog_timer.stop()
         self._clear_inner_layout()
-        self._state = 'idle'
+        self._set_state('idle')
         self._progress = 0
         self._job_id = None
         self._report_id = None
@@ -1947,7 +1963,7 @@ class RehearsalChatPage(QWidget):
             show_toast(self, 'Сначала создайте сессию на сервере, затем загружайте аудио', 'error')
             return
 
-        self._state = 'uploading'
+        self._set_state('uploading')
         session_id = self._session_id
         filename = os.path.basename(path)
         size_str = self._fmt_size(size)
@@ -2049,7 +2065,7 @@ class RehearsalChatPage(QWidget):
 
     # ── Processing ─────────────────────────────────────────────────
     def _start_processing(self):
-        self._state = 'processing'
+        self._set_state('processing')
         # Remove progress card
         if hasattr(self, '_prog_card') and self._prog_card is not None:
             self._prog_card.deleteLater()
@@ -2181,7 +2197,7 @@ class RehearsalChatPage(QWidget):
     def _complete_analysis(self, report_data=None, show_success_toast=True, report_id=None):
         if hasattr(self, '_spin_timer') and self._spin_timer is not None:
             self._spin_timer.stop()
-        self._state = 'success'
+        self._set_state('success')
         if hasattr(self, '_proc_card') and self._proc_card is not None:
             self._proc_card.deleteLater()
             self._proc_card = None
@@ -2191,7 +2207,7 @@ class RehearsalChatPage(QWidget):
         self._report_id = resolved_report_id or self._report_id
         self._add_ai_message('Анализ завершен. Ниже ваш подробный отчет с обратной связью.')
         report_widget = self._add_report_widget(report_data or self._build_report_payload(score=0), resolved_report_id)
-        self._state = 'idle'
+        self._set_state('idle')
         self._add_upload_zone()
         self._ensure_settings_prompt_visible()
 
@@ -2277,7 +2293,7 @@ class RehearsalChatPage(QWidget):
         report = PitchReportWidget(report_data, self._on_download_pdf)
         self.inner_lay.addWidget(report, 0, Qt.AlignTop)
         self.inner_lay.addStretch()
-        self._state = 'success'
+        self._set_state('success')
         self._apply_open_scroll_position()
 
     # ── Helpers ────────────────────────────────────────────────────
@@ -2476,7 +2492,7 @@ class RehearsalChatPage(QWidget):
 
     def _pipeline_failed(self, message: str):
         message = localize_backend_message(message)
-        self._state = 'error'
+        self._set_state('error')
         self._polling = False
         if self._poll_timer is not None:
             self._poll_timer.stop()
@@ -2493,7 +2509,7 @@ class RehearsalChatPage(QWidget):
         self._remove_upload_zone()
         self._remove_trailing_spacers()
         self._add_ai_message(message)
-        self._state = 'idle'
+        self._set_state('idle')
         if self._session_id:
             self._add_upload_zone()
             self._ensure_settings_prompt_visible()

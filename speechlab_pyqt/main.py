@@ -143,6 +143,7 @@ from PyQt5.QtCore import QTimer, Qt
 from PyQt5.QtGui import QFont
 
 import styles
+from api_client import api
 
 
 class MainWindow(QMainWindow):
@@ -153,7 +154,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle('SpeechGym — ИИ для выступлений')
         self.resize(1400, 900)
         self.setMinimumSize(1100, 700)
-        self.current_theme = styles.load_theme()
+        self.current_theme = 'light'
         self._active_theme = 'light'
         self._current_page = 'welcome'
         self._current_data = None
@@ -181,6 +182,13 @@ class MainWindow(QMainWindow):
 
     def _theme_for_page(self, page_name: str) -> str:
         return 'light' if page_name in self.PUBLIC_PAGES else self.current_theme
+
+    def _sync_theme_from_user(self) -> None:
+        if not api.user:
+            return
+        theme_name = str(api.user.get('theme') or '').strip().lower()
+        if theme_name in ('light', 'dark'):
+            self.current_theme = theme_name
 
     def _set_runtime_theme(self, theme_name: str) -> None:
         self._active_theme = styles.apply_theme(theme_name, persist=False)
@@ -238,7 +246,7 @@ class MainWindow(QMainWindow):
 
     def _apply_theme_and_rebuild(self, theme_name: str, return_page: str = 'settings'):
         self.current_theme = 'dark' if str(theme_name).lower().strip() == 'dark' else 'light'
-        styles.apply_theme(self.current_theme, persist=True)
+        styles.apply_theme(self.current_theme, persist=False)
         page_data = {'theme': self.current_theme} if return_page == 'settings' else self._current_data
         self._init_pages(target_page=return_page, target_data=page_data)
 
@@ -249,6 +257,9 @@ class MainWindow(QMainWindow):
             return_page = payload.get('returnPage', 'settings')
             self._apply_theme_and_rebuild(desired_theme, return_page=return_page)
             return
+
+        if page not in self.PUBLIC_PAGES:
+            self._sync_theme_from_user()
 
         mapping = {
             'welcome':   self.p_welcome,

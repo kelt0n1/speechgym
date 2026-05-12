@@ -205,7 +205,15 @@ def session_prompt_text(session: dict | None, *, compact: bool = False) -> str:
 
 
 class SessionSettingsDialog(QDialog):
-    def __init__(self, parent=None, session: dict | None = None, *, compact: bool = False):
+    def __init__(
+        self,
+        parent=None,
+        session: dict | None = None,
+        *,
+        compact: bool = False,
+        save_enabled: bool = True,
+        save_disabled_reason: str = "",
+    ):
         super().__init__(parent)
         self.setWindowTitle("Изменить настройки проекта")
         self.setModal(True)
@@ -214,6 +222,8 @@ class SessionSettingsDialog(QDialog):
         self.setStyleSheet(f"QDialog#SessionSettingsDialog {{ background: {C['white']}; }}")
         self._compact = compact
         self._session_snapshot = dict(session or {})
+        self._save_enabled = bool(save_enabled)
+        self._save_disabled_reason = save_disabled_reason
         self._build()
         if session:
             self.load_session(session)
@@ -331,14 +341,25 @@ class SessionSettingsDialog(QDialog):
         cancel_button.clicked.connect(self.reject)
         button_row.addWidget(cancel_button)
 
-        save_button = QPushButton("Сохранить настройки")
-        save_button.setStyleSheet(BTN_PRIMARY)
-        save_button.setFixedHeight(42)
-        save_button.setMinimumWidth(150)
-        save_button.clicked.connect(self.accept)
-        button_row.addWidget(save_button)
+        self.save_button = QPushButton("Сохранить настройки")
+        self.save_button.setStyleSheet(BTN_PRIMARY)
+        self.save_button.setFixedHeight(42)
+        self.save_button.setMinimumWidth(150)
+        self.save_button.clicked.connect(self.accept)
+        button_row.addWidget(self.save_button)
 
         root.addLayout(button_row)
+        self.set_save_enabled(self._save_enabled)
+
+    def set_save_enabled(self, enabled: bool):
+        self._save_enabled = bool(enabled)
+        if not hasattr(self, "save_button"):
+            return
+        self.save_button.setEnabled(self._save_enabled)
+        if self._save_enabled:
+            self.save_button.setToolTip("")
+        else:
+            self.save_button.setToolTip(self._save_disabled_reason or "Сохранение временно недоступно.")
 
     def load_session(self, session: dict):
         self.title_input.setText((session.get("title") or "").strip())
@@ -409,6 +430,13 @@ class SessionSettingsDialog(QDialog):
         )
 
     def accept(self):
+        if not self._save_enabled:
+            show_toast(
+                self,
+                self._save_disabled_reason or "Сохранение временно недоступно.",
+                "error",
+            )
+            return
         if not self.title_input.text().strip():
             show_toast(self, "Введите название выступления", "error")
             return

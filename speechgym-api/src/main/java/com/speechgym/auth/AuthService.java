@@ -12,6 +12,7 @@ import com.speechgym.auth.dto.ChangePasswordRequest;
 import com.speechgym.auth.dto.LoginRequest;
 import com.speechgym.auth.dto.MeResponse;
 import com.speechgym.auth.dto.RegisterRequest;
+import com.speechgym.auth.dto.UpdateMeRequest;
 import com.speechgym.common.error.ConflictException;
 import com.speechgym.common.error.ResourceNotFoundException;
 import com.speechgym.common.error.UnprocessableEntityException;
@@ -84,12 +85,34 @@ public class AuthService {
             user.getId(),
             user.getEmail(),
             user.getFullName(),
+            user.getProfileBio(),
+            user.getAvatarUrl(),
+            user.getTheme(),
             user.getRole(),
             subscription.getPlanCode(),
             subscription.isActive(),
             subscription.getValidUntil(),
             user.getCreatedAt()
         );
+    }
+
+    @Transactional
+    public MeResponse updateMe(UUID userId, UpdateMeRequest request) {
+        UserEntity user = userRepository.findById(userId)
+            .orElseThrow(() -> new ResourceNotFoundException("User was not found."));
+        String email = request.email().trim().toLowerCase();
+        if (!email.equalsIgnoreCase(user.getEmail())) {
+            userRepository.findByEmailIgnoreCase(email).ifPresent(existing -> {
+                throw new ConflictException("User with this email already exists.");
+            });
+        }
+        user.setEmail(email);
+        user.setFullName(request.fullName().trim());
+        user.setProfileBio(trimToEmpty(request.profileBio()));
+        user.setAvatarUrl(trimToEmpty(request.avatarUrl()));
+        user.setTheme(normalizeTheme(request.theme()));
+        userRepository.save(user);
+        return me(userId);
     }
 
     @Transactional
@@ -120,11 +143,22 @@ public class AuthService {
             user.getId(),
             user.getEmail(),
             user.getFullName(),
+            user.getProfileBio(),
+            user.getAvatarUrl(),
+            user.getTheme(),
             user.getRole(),
             tokens.accessToken(),
             tokens.accessTokenExpiresAt(),
             tokens.refreshToken(),
             tokens.refreshTokenExpiresAt()
         );
+    }
+
+    private static String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static String normalizeTheme(String value) {
+        return "dark".equalsIgnoreCase(String.valueOf(value).trim()) ? "dark" : "light";
     }
 }

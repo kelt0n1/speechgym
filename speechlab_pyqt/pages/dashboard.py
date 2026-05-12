@@ -50,48 +50,28 @@ class RehearsalItem(QFrame):
         lay.setSpacing(6)
         title_text = rehearsal.get('title') or 'Выступление без названия'
         date_text = rehearsal.get('date') or 'Без даты'
-        duration_text = rehearsal.get('duration') or '-'
-        score = rehearsal.get('score')
-        scenario_text = rehearsal.get('scenario') or rehearsal.get('goal') or 'Практическая сессия'
 
-        # Row 1: title + score badge
+        # Row 1: title
         top_row = QHBoxLayout()
         top_row.setSpacing(6)
 
         title = QLabel(title_text)
-        title.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {C['slate_900']}; "
+        title.setStyleSheet(f"font-size: 15px; font-weight: 600; color: {C['slate_900']}; "
                             f"background: transparent; border: none;")
         title.setWordWrap(False)
 
-        score_badge = QLabel(f"Оценка {score}" if score is not None else "Новая")
-        score_badge.setStyleSheet(
-            f"font-size: 11px; font-weight: 600; color: {C['indigo_700']}; "
-            f"background: {C['indigo_100']}; border-radius: 10px; "
-            f"padding: 2px 7px; border: none;"
-        )
         top_row.addWidget(title, 1)
-        top_row.addWidget(score_badge, 0)
         lay.addLayout(top_row)
 
-        # Row 2: date + duration
+        # Row 2: date
         meta_row = QHBoxLayout()
         meta_row.setSpacing(12)
         date_lbl = QLabel(f"Дата: {date_text}")
-        date_lbl.setStyleSheet(f"font-size: 11px; color: {C['slate_500']}; "
+        date_lbl.setStyleSheet(f"font-size: 12px; color: {C['slate_500']}; "
                                f"background: transparent; border: none;")
-        dur_lbl = QLabel(f"Длительность: {duration_text}")
-        dur_lbl.setStyleSheet(f"font-size: 11px; color: {C['slate_500']}; "
-                              f"background: transparent; border: none;")
         meta_row.addWidget(date_lbl)
-        meta_row.addWidget(dur_lbl)
         meta_row.addStretch()
         lay.addLayout(meta_row)
-
-        # Row 3: scenario
-        sc = QLabel(scenario_text)
-        sc.setStyleSheet(f"font-size: 11px; color: {C['slate_600']}; "
-                         f"background: transparent; border: none;")
-        lay.addWidget(sc)
 
     def enterEvent(self, e):
         self.setStyleSheet(self._hover_style)
@@ -140,12 +120,12 @@ class DashboardPage(QWidget):
 
         user_row = QHBoxLayout()
         user_row.setSpacing(12)
-        self.avatar = AvatarLabel('JS', size=48)
+        self.avatar = AvatarLabel('?', size=48)
         user_info = QVBoxLayout()
         user_info.setSpacing(2)
-        self.name_lbl = make_label('Иван Иванов', size=14, weight=QFont.DemiBold,
+        self.name_lbl = make_label('Пользователь', size=14, weight=QFont.DemiBold,
                                    color=C['slate_900'])
-        self.email_lbl = make_label('ivan@example.ru', size=13, color=C['slate_500'])
+        self.email_lbl = make_label('', size=13, color=C['slate_500'])
         user_info.addWidget(self.name_lbl)
         user_info.addWidget(self.email_lbl)
         user_row.addWidget(self.avatar)
@@ -383,6 +363,7 @@ class DashboardPage(QWidget):
         self.name_lbl.setText(full_name)
         self.email_lbl.setText(email)
         self.avatar.initials = self._initials(full_name, email)
+        self.avatar.set_image(user.get('avatarUrl') or '')
         self.avatar.update()
         self._render_sessions(result.get('sessions') or [])
 
@@ -405,10 +386,7 @@ class DashboardPage(QWidget):
                 'sessionId': str(session.get('sessionId', '')),
                 'title': session.get('title') or 'Выступление без названия',
                 'goal': session.get('goal') or '',
-                'scenario': session.get('goal') or 'Практическая сессия',
                 'date': self._format_date(session.get('updatedAt')),
-                'duration': '-',
-                'score': None,
                 'is_backend_session': True,
             }
             item = RehearsalItem(item_data)
