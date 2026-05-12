@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import (
     QFrame, QScrollArea, QSizePolicy, QFileDialog, QProgressBar,
     QGridLayout
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QPoint, QRectF
+from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QPoint, QLineF, QRectF
 from PyQt5.QtGui import QFont, QDragEnterEvent, QDropEvent, QPainter, QColor, QPen, QPainterPath
 
 from styles import (C, BTN_OUTLINE_SM, BTN_PRIMARY,
@@ -643,7 +643,7 @@ class VoiceMetricChart(QWidget):
             threshold_y = chart.bottom() - ((threshold - y_min) / (y_max - y_min)) * chart.height()
             threshold_pen = QPen(QColor(C['amber_600']), 1, Qt.DashLine)
             painter.setPen(threshold_pen)
-            painter.drawLine(chart.left(), threshold_y, chart.right(), threshold_y)
+            painter.drawLine(QLineF(chart.left(), threshold_y, chart.right(), threshold_y))
 
         path = QPainterPath()
         x0, y0 = point_xy(0, values[0])
@@ -1375,6 +1375,13 @@ class PitchReportWidget(QFrame):
         except (TypeError, ValueError):
             return None
 
+    @staticmethod
+    def _score(value) -> int:
+        try:
+            return max(0, min(int(value), 100))
+        except (TypeError, ValueError):
+            return 0
+
 
 # ── Upload drop zone ───────────────────────────────────────────────────────────
 
@@ -1660,7 +1667,8 @@ class RehearsalChatPage(QWidget):
         self._config['title'] = self._session.get('title') or self._config.get('title', '')
         self._config['goal'] = self._session.get('goal') or self._config.get('goal', '')
         self._apply_session_header(self._session)
-        self._ensure_settings_prompt_visible()
+        if not self._has_attempts:
+            self._ensure_settings_prompt_visible()
         show_toast(self, 'Настройки проекта обновлены.', 'success')
 
     def _settings_update_failed(self, message: str):
@@ -1956,7 +1964,6 @@ class RehearsalChatPage(QWidget):
 
             self._state = 'idle'
             self._add_upload_zone()
-            self._ensure_settings_prompt_visible()
             self._apply_open_scroll_position()
         finally:
             if not self._pending_open_scroll_to_bottom and self._pending_open_scroll_widget is None:
@@ -2406,7 +2413,6 @@ class RehearsalChatPage(QWidget):
         report_widget = self._add_report_widget(report_data or self._build_report_payload(score=0), resolved_report_id)
         self._state = 'idle'
         self._add_upload_zone()
-        self._ensure_settings_prompt_visible()
 
         if show_success_toast:
             show_toast(self, 'Анализ завершен!', 'success')
@@ -2712,7 +2718,8 @@ class RehearsalChatPage(QWidget):
         self._state = 'idle'
         if self._session_id:
             self._add_upload_zone()
-            self._ensure_settings_prompt_visible()
+            if not self._has_attempts:
+                self._ensure_settings_prompt_visible()
         show_toast(self, message, 'error')
 
     def _forget_worker(self, worker):

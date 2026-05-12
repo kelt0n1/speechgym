@@ -1,12 +1,11 @@
 package com.speechgym.voice;
 
-import java.io.ByteArrayInputStream;
 import java.time.Duration;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.core.io.InputStreamResource;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -82,11 +81,11 @@ public class VoiceAnalysisHttpClient implements VoiceAnalysisClient {
         body.add("session_id", request.sessionId());
         body.add(
             "audio",
-            new HttpEntity<>(new NamedInputStreamResource(request.audioBytes(), request.filename(), "audio.bin"), audioHeaders)
+            new HttpEntity<>(new NamedByteArrayResource(request.audioBytes(), request.filename(), "audio.bin"), audioHeaders)
         );
         body.add(
             "whisper_json",
-            new HttpEntity<>(new NamedInputStreamResource(request.whisperJsonBytes(), "whisper.json", "whisper.json"), whisperHeaders)
+            new HttpEntity<>(new NamedByteArrayResource(request.whisperJsonBytes(), "whisper.json", "whisper.json"), whisperHeaders)
         );
 
         VoiceAnalysisResponse response = restClient.post()
@@ -157,22 +156,17 @@ public class VoiceAnalysisHttpClient implements VoiceAnalysisClient {
         return MediaTypeFactory.getMediaType(filename).orElse(MediaType.APPLICATION_OCTET_STREAM);
     }
 
-    private static final class NamedInputStreamResource extends InputStreamResource {
+    private static final class NamedByteArrayResource extends ByteArrayResource {
         private final String filename;
 
-        private NamedInputStreamResource(byte[] bytes, String filename, String fallbackFilename) {
-            super(new ByteArrayInputStream(bytes));
+        private NamedByteArrayResource(byte[] bytes, String filename, String fallbackFilename) {
+            super(bytes);
             this.filename = filename == null || filename.isBlank() ? fallbackFilename : filename;
         }
 
         @Override
         public String getFilename() {
             return filename;
-        }
-
-        @Override
-        public long contentLength() {
-            return -1;
         }
     }
 }

@@ -102,7 +102,7 @@ app:
     analyze-path: /analyze
     health-path: /health
     connect-timeout: PT5S
-    read-timeout: PT3M
+    read-timeout: PT10M
     max-attempts: 2
     initial-backoff: PT2S
     max-backoff: PT10S

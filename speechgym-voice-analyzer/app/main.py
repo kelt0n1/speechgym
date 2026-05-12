@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import torch
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.analysis import VoiceAnalyzer
 from app.config import load_settings
@@ -16,6 +18,7 @@ from app.errors import VoiceAnalyzerError
 from app.schemas import AnalysisResponse, ErrorResponse
 
 settings = load_settings()
+logger = logging.getLogger("uvicorn.error")
 
 os.environ.setdefault("OMP_NUM_THREADS", str(settings.torch_num_threads))
 os.environ.setdefault("MKL_NUM_THREADS", str(settings.torch_num_threads))
@@ -61,14 +64,11 @@ def health():
 
 
 @app.post("/analyze", response_model=AnalysisResponse, response_model_by_alias=True)
-async def analyze(
-    session_id: str = Form(...),
-    audio: UploadFile = File(...),
-    whisper_json: UploadFile = File(...),
-):
+async def analyze(request: Request):
     if analysis_executor is None or analysis_semaphore is None:
         raise HTTPException(status_code=503, detail="Voice analyzer is not initialized")
 
+    session_id, audio, whisper_json_bytes = await _parse_analyze_form(request)
     suffix = Path(audio.filename or "").suffix or ".audio"
     tmp_path = None
     try:
@@ -79,9 +79,7 @@ async def analyze(
                 if not chunk:
                     break
                 tmp.write(chunk)
-        whisper_json_bytes = await whisper_json.read()
         if not whisper_json_bytes:
-            print("Здесь!!")
             raise VoiceAnalyzerError("INVALID_WHISPER_JSON", "Whisper JSON file is empty")
 
         async with analysis_semaphore:
@@ -105,9 +103,42 @@ async def analyze(
                 pass
 
 
+async def _parse_analyze_form(request: Request) -> tuple[str, StarletteUploadFile, bytes]:
+    try:
+        form = await request.form()
+    except Exception as exception:
+        raise VoiceAnalyzerError("INVALID_REQUEST", f"Invalid multipart form data: {exception}") from exception
+
+    session_id_value = form.get("session_id") or form.get("sessionId")
+    session_id = str(session_id_value or "").strip()
+    if not session_id:
+        raise VoiceAnalyzerError("INVALID_REQUEST", "session_id form field is required")
+
+    audio = form.get("audio") or form.get("file")
+    if not isinstance(audio, StarletteUploadFile):
+        raise VoiceAnalyzerError("INVALID_REQUEST", "audio file field is required")
+
+    whisper_json = form.get("whisper_json") or form.get("whisperJson")
+    whisper_json_bytes = await _read_whisper_json_part(whisper_json)
+    return session_id, audio, whisper_json_bytes
+
+
+async def _read_whisper_json_part(part: object) -> bytes:
+    if isinstance(part, StarletteUploadFile):
+        return await part.read()
+    if isinstance(part, bytes):
+        return part
+    if isinstance(part, str):
+        return part.encode("utf-8")
+    raise VoiceAnalyzerError("INVALID_REQUEST", "whisper_json form field is required")
+
+
 @app.exception_handler(VoiceAnalyzerError)
 def voice_analyzer_error_handler(_: Request, exception: VoiceAnalyzerError):
+    logger.warning("Voice analyzer request failed code=%s message=%s", exception.code, exception.message)
     status_code = 422
+    if exception.code == "INVALID_REQUEST":
+        status_code = 400
     if exception.code in {"MODEL_LOAD_FAILED", "MODEL_INFERENCE_FAILED"}:
         status_code = 503
     payload = ErrorResponse(error=exception.code, message=exception.message)

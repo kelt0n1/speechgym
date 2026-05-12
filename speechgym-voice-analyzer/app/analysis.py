@@ -2,7 +2,9 @@
 
 import json
 import math
+import subprocess
 import time
+import wave
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -195,13 +197,90 @@ class VoiceAnalyzer:
         return payload
 
     def _load_audio(self, path: Path) -> tuple[torch.Tensor, int]:
+        errors: list[str] = []
         try:
             waveform, sample_rate = torchaudio.load(str(path))
+            return self._validate_audio(waveform.float(), int(sample_rate))
         except Exception as exception:
-            raise VoiceAnalyzerError("INVALID_AUDIO", f"Unable to load audio: {exception}") from exception
+            errors.append(f"torchaudio: {exception}")
+
+        for loader in (self._load_audio_with_ffmpeg, self._load_wav_with_stdlib):
+            try:
+                return loader(path)
+            except Exception as exception:
+                errors.append(f"{loader.__name__}: {exception}")
+
+        raise VoiceAnalyzerError("INVALID_AUDIO", f"Unable to load audio: {'; '.join(errors)}")
+
+    def _validate_audio(self, waveform: torch.Tensor, sample_rate: int) -> tuple[torch.Tensor, int]:
         if waveform.numel() == 0 or sample_rate <= 0:
             raise VoiceAnalyzerError("INVALID_AUDIO", "Audio is empty")
         return waveform.float(), int(sample_rate)
+
+    def _load_audio_with_ffmpeg(self, path: Path) -> tuple[torch.Tensor, int]:
+        command = [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-i",
+            str(path),
+            "-ac",
+            "1",
+            "-ar",
+            str(self.settings.sample_rate),
+            "-f",
+            "s16le",
+            "pipe:1",
+        ]
+        completed = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=max(1, self.settings.timeout_sec),
+        )
+        if completed.returncode != 0:
+            message = completed.stderr.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(message or f"ffmpeg exited with code {completed.returncode}")
+        raw = completed.stdout
+        if len(raw) < 2:
+            raise RuntimeError("ffmpeg returned no audio samples")
+        if len(raw) % 2:
+            raw = raw[:-1]
+        waveform = torch.frombuffer(raw, dtype=torch.int16).clone().float().unsqueeze(0) / 32768.0
+        return self._validate_audio(waveform, self.settings.sample_rate)
+
+    def _load_wav_with_stdlib(self, path: Path) -> tuple[torch.Tensor, int]:
+        if path.suffix.lower() not in {".wav", ".wave"}:
+            raise RuntimeError("not a WAV file")
+        with wave.open(str(path), "rb") as wav_file:
+            channels = wav_file.getnchannels()
+            sample_width = wav_file.getsampwidth()
+            sample_rate = wav_file.getframerate()
+            frames = wav_file.readframes(wav_file.getnframes())
+        if channels <= 0 or not frames:
+            raise RuntimeError("WAV contains no audio samples")
+        samples = self._decode_pcm(frames, sample_width)
+        frame_count = samples.numel() // channels
+        waveform = samples[:frame_count * channels].reshape(frame_count, channels).transpose(0, 1).contiguous()
+        return self._validate_audio(waveform, sample_rate)
+
+    def _decode_pcm(self, frames: bytes, sample_width: int) -> torch.Tensor:
+        if sample_width == 1:
+            return (torch.frombuffer(frames, dtype=torch.uint8).clone().float() - 128.0) / 128.0
+        if sample_width == 2:
+            return torch.frombuffer(frames, dtype=torch.int16).clone().float() / 32768.0
+        if sample_width == 3:
+            values = []
+            for index in range(0, len(frames) - 2, 3):
+                chunk = frames[index:index + 3]
+                sign = b"\xff" if chunk[2] & 0x80 else b"\x00"
+                values.append(int.from_bytes(chunk + sign, byteorder="little", signed=True))
+            return torch.tensor(values, dtype=torch.float32) / 8388608.0
+        if sample_width == 4:
+            return torch.frombuffer(frames, dtype=torch.int32).clone().float() / 2147483648.0
+        raise RuntimeError(f"unsupported WAV sample width: {sample_width}")
 
     def _to_model_audio(self, waveform: torch.Tensor, sample_rate: int) -> torch.Tensor:
         if waveform.ndim != 2:
