@@ -113,6 +113,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             .body(baseProblem(HttpStatus.BAD_REQUEST, exception.getMessage(), "bad-request", request));
     }
 
+    @ExceptionHandler(AnalysisUnavailableException.class)
+    ResponseEntity<ProblemDetail> handleAnalysisUnavailable(
+        AnalysisUnavailableException exception,
+        ServletWebRequest request
+    ) {
+        ProblemDetail problem = baseProblem(HttpStatus.SERVICE_UNAVAILABLE,
+            exception.getMessage(), "analysis-unavailable", request);
+        problem.setProperty("errorCode", exception.code());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .header(HttpHeaders.RETRY_AFTER, "5")
+            .body(problem);
+    }
+
     private ProblemDetail baseProblem(
         HttpStatus status,
         String detail,

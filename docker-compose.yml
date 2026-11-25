@@ -20,50 +20,23 @@ services:
   rabbitmq:
     image: rabbitmq:3-management
     container_name: speechgym-rabbitmq
+    hostname: speechgym-rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: speechgym
       RABBITMQ_DEFAULT_PASS: speechgym
     ports:
       - "5672:5672"
       - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "check_running"]
       interval: 10s
       timeout: 5s
       retries: 10
 
-  minio:
-    image: minio/minio:latest
-    container_name: speechgym-minio
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-    command: server /data --console-address ":9001"
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    volumes:
-      - minio_data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-
-  minio-init:
-    image: minio/mc:latest
-    container_name: speechgym-minio-init
-    depends_on:
-      minio:
-        condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 minioadmin minioadmin &&
-      mc mb --ignore-existing local/speechgym-uploads &&
-      mc mb --ignore-existing local/speechgym-artifacts
-      "
-
   asr-service:
+    profiles: ["models", "asr"]
     build:
       context: ./asr-service
     container_name: speechgym-asr-service
@@ -86,6 +59,7 @@ services:
       start_period: 120s
 
   speechgym-report-service:
+    profiles: ["models", "nlp"]
     build:
       context: ./test_anal
     container_name: speechgym-report-service
@@ -100,6 +74,7 @@ services:
       retries: 10
 
   voice-analyzer:
+    profiles: ["models", "voice"]
     build:
       context: ./speechgym-voice-analyzer
     container_name: speechgym-voice-analyzer
@@ -141,9 +116,7 @@ services:
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: speechgym
       SPRING_RABBITMQ_PASSWORD: speechgym
-      APP_STORAGE_MINIO_ENDPOINT: http://minio:9000
-      APP_STORAGE_MINIO_ACCESS_KEY: minioadmin
-      APP_STORAGE_MINIO_SECRET_KEY: minioadmin
+      SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP: ${ANALYSIS_WORKERS_ENABLED:-false}
       APP_ASR_BASE_URL: http://asr-service:8000
       APP_REPORT_BASE_URL: http://speechgym-report-service:8000
       APP_VOICE_ANALYZER_BASE_URL: http://voice-analyzer:8000
@@ -153,24 +126,20 @@ services:
       SPRING_RABBITMQ_LISTENER_SIMPLE_PREFETCH: 1
     ports:
       - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-      minio:
-        condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
-      asr-service:
-        condition: service_healthy
-      speechgym-report-service:
-        condition: service_healthy
-      voice-analyzer:
-        condition: service_healthy
 
 volumes:
   postgres_data:
-  minio_data:
+  rabbitmq_data:
   asr_model_cache:
   voice_model_cache:

@@ -37,17 +37,7 @@ public record AppProperties(
 
     public record StorageProperties(
         String uploadsBucket,
-        String artifactsBucket,
-        Duration presignedUrlTtl,
-        MinioProperties minio
-    ) {
-    }
-
-    public record MinioProperties(
-        String endpoint,
-        String accessKey,
-        String secretKey,
-        boolean secure
+        String artifactsBucket
     ) {
     }
 

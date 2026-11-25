@@ -6,7 +6,7 @@ import os
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QScrollArea, QSizePolicy, QFileDialog, QProgressBar,
-    QGridLayout
+    QGridLayout, QStyle
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QPoint, QLineF, QRectF
 from PyQt5.QtGui import QFont, QDragEnterEvent, QDropEvent, QPainter, QColor, QPen, QPainterPath
@@ -26,6 +26,7 @@ from widgets import (Card, BadgePill, ScoreCircle, SmallScoreCircle,
 MAX_UPLOAD_SIZE_MB = 100
 MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 ALLOWED_AUDIO_EXTENSIONS = ('.mp3', '.wav', '.m4a', '.mp4')
+QUEUE_WAIT_TIMEOUT_SEC = max(1, int(os.getenv('SPEECHGYM_QUEUE_WAIT_TIMEOUT_SEC', '60')))
 
 BACKEND_STAGE_LABELS = {
     'UPLOADED': 'Файл загружен...',
@@ -36,6 +37,10 @@ BACKEND_STAGE_LABELS = {
     'PROCESSING': 'Идет обработка...',
     'TRANSCRIBING': 'Распознаем аудио...',
     'TRANSCRIPTION': 'Распознаем аудио...',
+    'RUNNING_ASR': 'Распознаем аудио...',
+    'RUNNING_NLP': 'Анализируем текст...',
+    'RUNNING_VOICE': 'Анализируем голос...',
+    'RUNNING_REPORT': 'Формируем отчет...',
     'ANALYZING': 'Анализируем запись...',
     'REPORTING': 'Формируем отчет...',
     'GENERATING_REPORT': 'Формируем отчет...',
@@ -1477,15 +1482,21 @@ class RehearsalChatPage(QWidget):
         self.setObjectName('RehearsalChatPage')
         self.setStyleSheet(f'QWidget#RehearsalChatPage {{ background: {C["slate_50"]}; }}')
         self._config = {}
-        self._state = 'idle'   # idle | uploading | processing | success | error
+        self._state = 'idle'   # idle | uploading | processing | waiting | success | error
         self._progress = 0
         self._messages = []
         self._workers = []
         self._session_id = None
         self._job_id = None
+        self._upload_id = None
         self._report_id = None
         self._poll_timer = None
         self._polling = False
+        self._poll_worker = None
+        self._queue_wait_timer = QTimer(self)
+        self._queue_wait_timer.setSingleShot(True)
+        self._queue_wait_timer.setInterval(QUEUE_WAIT_TIMEOUT_SEC * 1000)
+        self._queue_wait_timer.timeout.connect(self._queue_wait_timed_out)
         self._current_pdf_path = None
         self._view_token = 0
         self._upload_zone = None
@@ -1642,7 +1653,7 @@ class RehearsalChatPage(QWidget):
         self.btn_edit_settings.setText('Сохранение...' if busy else 'Изменить настройки')
 
     def _is_analysis_active(self) -> bool:
-        return self._state in ('uploading', 'processing')
+        return self._state in ('uploading', 'processing', 'waiting')
 
     def _set_state(self, state: str):
         was_save_available = not self._is_analysis_active()
@@ -1924,6 +1935,11 @@ class RehearsalChatPage(QWidget):
             payload.get('reports') or [],
         )
         active_job_id = self._find_latest_active_job_id(attempts)
+        latest_attempt = attempts[-1] if attempts else {}
+        pending_upload_id = str((latest_attempt.get('upload') or {}).get('uploadId') or '') \
+            if latest_attempt and not latest_attempt.get('job') and not latest_attempt.get('report') else ''
+        if pending_upload_id:
+            active_job_id = ''
 
         self._apply_session_header(session or {
                 'title': self.header_title.text() or 'Сессия выступления',
@@ -1955,7 +1971,14 @@ class RehearsalChatPage(QWidget):
                     continue
 
                 if not job:
-                    self._add_ai_message('Аудио загружено. Вы можете продолжить проект, добавив еще одну запись.')
+                    if str(upload.get('uploadId') or '') == pending_upload_id:
+                        self._upload_id = pending_upload_id
+                        self._job_id = None
+                        self._start_processing()
+                        self._show_waiting_status('Аудио сохранено',
+                            'Анализ этой записи еще не запущен. Можно повторить запуск без загрузки нового файла.')
+                    else:
+                        self._add_ai_message('Аудио загружено. Анализ этой записи не запускался.')
                     continue
 
                 state = str(job.get('status', '')).upper()
@@ -1975,6 +1998,10 @@ class RehearsalChatPage(QWidget):
 
             if active_job_id:
                 self._start_polling()
+                self._apply_open_scroll_position()
+                return
+
+            if pending_upload_id:
                 self._apply_open_scroll_position()
                 return
 
@@ -2040,6 +2067,7 @@ class RehearsalChatPage(QWidget):
 
     # ── State management ───────────────────────────────────────────
     def _reset_all(self):
+        self._queue_wait_timer.stop()
         if self._poll_timer is not None:
             self._poll_timer.stop()
             self._poll_timer = None
@@ -2051,8 +2079,10 @@ class RehearsalChatPage(QWidget):
         self._set_state('idle')
         self._progress = 0
         self._job_id = None
+        self._upload_id = None
         self._report_id = None
         self._polling = False
+        self._poll_worker = None
         self._current_pdf_path = None
         self._proc_card = None
         self._prog_card = None
@@ -2184,6 +2214,8 @@ class RehearsalChatPage(QWidget):
             return
 
         self._set_state('uploading')
+        self._job_id = None
+        self._upload_id = None
         session_id = self._session_id
         filename = os.path.basename(path)
         size_str = self._fmt_size(size)
@@ -2267,12 +2299,25 @@ class RehearsalChatPage(QWidget):
         if not upload_id:
             self._pipeline_failed('Сервер не вернул uploadId.')
             return
+        self._upload_id = str(upload_id)
+        self._create_saved_audio_job()
+
+    def _create_saved_audio_job(self):
+        if not self._upload_id or not self._session_id:
+            return
+        self._start_processing()
+        self._proc_title.setText('Проверяем готовность анализа...')
+        upload_id = self._upload_id
         session_id = self._session_id
         self._start_session_worker(
             session_id,
-            lambda: api.create_job(session_id, str(upload_id)),
+            lambda: api.create_job(session_id, upload_id),
             self._job_created,
+            self._job_start_failed,
         )
+
+    def _job_start_failed(self, message: str):
+        self._show_waiting_status('Анализ сейчас недоступен', localize_backend_message(message))
 
     def _job_created(self, job: dict):
         self._job_id = str(job.get('jobId', ''))
@@ -2281,11 +2326,15 @@ class RehearsalChatPage(QWidget):
             return
         self._set_upload_progress(70, 'Задача анализа создана...')
         self._start_processing()
+        self._job_status_loaded(job)
         self._start_polling()
 
     # ── Processing ─────────────────────────────────────────────────
     def _start_processing(self):
         self._set_state('processing')
+        if getattr(self, '_proc_card', None) is not None:
+            self._update_processing_status('PROCESSING', 'Проверяем состояние анализа...')
+            return
         # Remove progress card
         if hasattr(self, '_prog_card') and self._prog_card is not None:
             self._prog_card.deleteLater()
@@ -2308,8 +2357,7 @@ class RehearsalChatPage(QWidget):
         """)
         ai_row.addWidget(ai_icon, 0, Qt.AlignTop)
         ai_row.addWidget(ChatBubbleAI(
-            'Анализирую ваше выступление... Это может занять немного времени, пока я оцениваю '
-            'подачу, темп, ясность речи и общее качество выступления.'
+            'Аудио сохранено. Проверяем состояние задачи анализа.'
         ))
         ai_row.addStretch()
         ai_w = QWidget()
@@ -2330,21 +2378,32 @@ class RehearsalChatPage(QWidget):
         pc_lay = QVBoxLayout(proc_card)
         pc_lay.setContentsMargins(32, 32, 32, 32)
         pc_lay.setSpacing(12)
-        pc_lay.setAlignment(Qt.AlignCenter)
+        pc_lay.setAlignment(Qt.AlignVCenter)
 
         spin_lbl = QLabel('◌')
+        spin_lbl.setFixedHeight(48)
         spin_lbl.setAlignment(Qt.AlignCenter)
         spin_lbl.setStyleSheet(
             f'font-size: 40px; color: {C["indigo_600"]}; background: transparent; border: none;'
         )
         pc_lay.addWidget(spin_lbl, 0, Qt.AlignCenter)
-        pc_lay.addWidget(make_label('Анализирую ваше выступление...', size=17,
+        self._proc_title = make_label('Проверяем состояние анализа...', size=17,
                                     weight=QFont.DemiBold, color=C['slate_900'],
-                                    align=Qt.AlignHCenter))
-        pc_lay.addWidget(make_label(
-            'ИИ оценивает вашу подачу, темп, ясность речи и общее качество выступления.',
+                                    align=Qt.AlignHCenter, wrap=True)
+        pc_lay.addWidget(self._proc_title)
+        self._proc_detail = make_label(
+            'Аудио сохранено на сервере.',
             size=14, color=C['slate_600'], wrap=True, align=Qt.AlignHCenter
-        ))
+        )
+        self._proc_detail.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        pc_lay.addWidget(self._proc_detail)
+        self._proc_retry_button = QPushButton('Проверить статус')
+        self._proc_retry_button.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
+        self._proc_retry_button.setStyleSheet(BTN_OUTLINE_SM)
+        self._proc_retry_button.setCursor(Qt.PointingHandCursor)
+        self._proc_retry_button.clicked.connect(self._resume_waiting_job)
+        self._proc_retry_button.hide()
+        pc_lay.addWidget(self._proc_retry_button, 0, Qt.AlignHCenter)
         self.inner_lay.addWidget(proc_card)
         self.inner_lay.addStretch()
         self._proc_card = proc_card
@@ -2361,6 +2420,56 @@ class RehearsalChatPage(QWidget):
         self._spin_lbl.setText(self._spin_chars[self._spin_idx % len(self._spin_chars)])
         self._spin_idx += 1
 
+    def _update_processing_status(self, state: str, stage: str):
+        if getattr(self, '_proc_card', None) is None:
+            return
+        self._proc_title.setText(stage)
+        self._proc_retry_button.hide()
+        if state in ('QUEUED', 'PENDING', 'CREATED'):
+            self._spin_timer.stop()
+            self._spin_lbl.setPixmap(self.style().standardIcon(QStyle.SP_MessageBoxInformation).pixmap(32, 32))
+            self._proc_detail.setText('Аудио сохранено. Задача ожидает запуска обработчика.')
+            if not self._queue_wait_timer.isActive():
+                self._queue_wait_timer.start()
+        else:
+            self._queue_wait_timer.stop()
+            if not self._spin_timer.isActive():
+                self._spin_lbl.clear()
+                self._spin_timer.start(200)
+            self._proc_detail.setText('Обработка записи выполняется на сервере.')
+
+    def _queue_wait_timed_out(self):
+        self._queue_wait_timer.stop()
+        if self._state != 'processing' or getattr(self, '_proc_card', None) is None:
+            return
+        self._show_waiting_status('Обработка пока не началась',
+            'Аудио сохранено, задача остается в очереди. '
+            'Сервер еще не начал обработку. Можно вернуться к записи позже.')
+
+    def _show_waiting_status(self, title: str, message: str):
+        self._queue_wait_timer.stop()
+        if getattr(self, '_proc_card', None) is None:
+            return
+        if self._poll_timer is not None:
+            self._poll_timer.stop()
+        self._spin_timer.stop()
+        self._spin_lbl.setPixmap(self.style().standardIcon(QStyle.SP_MessageBoxInformation).pixmap(32, 32))
+        self._set_state('waiting')
+        self._proc_title.setText(title)
+        self._proc_detail.setText(message or 'Аудио сохранено. Повторите запуск анализа позже.')
+        self._proc_retry_button.setText('Проверить статус' if self._job_id else 'Повторить запуск')
+        self._proc_retry_button.show()
+
+    def _resume_waiting_job(self):
+        if self._state != 'waiting':
+            return
+        if not self._job_id:
+            self._create_saved_audio_job()
+            return
+        self._set_state('processing')
+        self._update_processing_status('QUEUED', localize_job_stage('QUEUED'))
+        self._start_polling()
+
     def _start_polling(self):
         if self._poll_timer is None:
             self._poll_timer = QTimer(self)
@@ -2373,18 +2482,30 @@ class RehearsalChatPage(QWidget):
             return
         self._polling = True
         session_id = self._session_id
-        worker = ApiWorker(lambda: api.get_job(self._job_id), self)
-        worker.succeeded.connect(self._guarded_session_callback(session_id, self._job_status_loaded))
-        worker.failed.connect(self._guarded_session_callback(session_id, self._pipeline_failed))
+        job_id = self._job_id
+        view_token = self._view_token
+        worker = ApiWorker(lambda: api.get_job(job_id), self)
+
+        def is_current():
+            return (session_id == self._session_id and job_id == self._job_id
+                    and view_token == self._view_token and self._state == 'processing')
+
+        worker.succeeded.connect(lambda status: self._job_status_loaded(status) if is_current() else None)
+        worker.failed.connect(lambda message: self._pipeline_failed(message) if is_current() else None)
         worker.finished.connect(lambda: self._poll_finished(worker))
+        self._poll_worker = worker
         self._workers.append(worker)
         worker.start()
 
     def _poll_finished(self, worker):
-        self._polling = False
+        if worker is self._poll_worker:
+            self._polling = False
+            self._poll_worker = None
         self._forget_worker(worker)
 
     def _job_status_loaded(self, status: dict):
+        if self._state != 'processing':
+            return
         progress = status.get('progress')
         if progress is not None and getattr(self, '_prog_bar', None) is not None:
             self._prog_bar.setValue(max(0, min(int(progress), 100)))
@@ -2398,8 +2519,15 @@ class RehearsalChatPage(QWidget):
             self._pipeline_failed(localize_backend_message(status.get('errorMessage')) or 'Анализ завершился с ошибкой.')
             return
 
+        if state in ('QUEUED', 'PENDING', 'CREATED') and status.get('processingAvailable') is False:
+            self._show_waiting_status('Анализ сейчас недоступен', status.get('waitingMessage'))
+            return
+
+        self._update_processing_status(state, stage)
+
         report_id = status.get('reportId')
         if self._is_completed_state(state) and report_id:
+            self._queue_wait_timer.stop()
             if self._poll_timer is not None:
                 self._poll_timer.stop()
             self._report_id = str(report_id)
@@ -2415,6 +2543,7 @@ class RehearsalChatPage(QWidget):
 
     # ── Analysis complete ──────────────────────────────────────────
     def _complete_analysis(self, report_data=None, show_success_toast=True, report_id=None):
+        self._queue_wait_timer.stop()
         if hasattr(self, '_spin_timer') and self._spin_timer is not None:
             self._spin_timer.stop()
         self._set_state('success')
@@ -2713,6 +2842,7 @@ class RehearsalChatPage(QWidget):
             return 0
 
     def _pipeline_failed(self, message: str):
+        self._queue_wait_timer.stop()
         message = localize_backend_message(message)
         self._set_state('error')
         self._polling = False

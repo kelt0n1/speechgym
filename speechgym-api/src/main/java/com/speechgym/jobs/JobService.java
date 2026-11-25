@@ -40,6 +40,7 @@ public class JobService {
     private final SubscriptionRepository subscriptionRepository;
     private final JobPublisher jobPublisher;
     private final IdempotencyService idempotencyService;
+    private final AnalysisAvailabilityService analysisAvailability;
 
     public JobService(
         JobRepository jobRepository,
@@ -49,7 +50,8 @@ public class JobService {
         UploadService uploadService,
         SubscriptionRepository subscriptionRepository,
         JobPublisher jobPublisher,
-        IdempotencyService idempotencyService
+        IdempotencyService idempotencyService,
+        AnalysisAvailabilityService analysisAvailability
     ) {
         this.jobRepository = jobRepository;
         this.jobEventRepository = jobEventRepository;
@@ -59,6 +61,7 @@ public class JobService {
         this.subscriptionRepository = subscriptionRepository;
         this.jobPublisher = jobPublisher;
         this.idempotencyService = idempotencyService;
+        this.analysisAvailability = analysisAvailability;
     }
 
     @Transactional
@@ -98,6 +101,7 @@ public class JobService {
     public JobStatusResponse requeue(UUID userId, UUID jobId) {
         JobEntity job = requireOwnedJob(userId, jobId);
         ensureUserCanCreateJobs(userId);
+        analysisAvailability.requireAvailable();
         job.setStatus(JobStatus.QUEUED);
         job.setCurrentStage(JobStatus.QUEUED.name());
         job.setProgress(0);
@@ -180,6 +184,7 @@ public class JobService {
         sessionService.requireOwnedSession(userId, sessionId);
         ensureUserCanCreateJobs(userId);
         UploadEntity upload = uploadService.requireOwnedUpload(userId, sessionId, request.uploadId());
+        analysisAvailability.requireAvailable();
 
         JobEntity job = new JobEntity();
         job.setUserId(userId);
@@ -248,6 +253,8 @@ public class JobService {
     }
 
     private JobStatusResponse toStatus(JobEntity job) {
+        AnalysisAvailability availability = job.getStatus() == JobStatus.QUEUED
+            ? analysisAvailability.status() : AnalysisAvailability.ready();
         UUID reportId = reportRepository.findByJobId(job.getId()).map(ReportEntity::getId).orElse(null);
         return new JobStatusResponse(
             job.getId(),
@@ -261,7 +268,10 @@ public class JobService {
             job.getErrorMessage(),
             job.getCreatedAt(),
             job.getStartedAt(),
-            job.getFinishedAt()
+            job.getFinishedAt(),
+            availability.available(),
+            availability.reason(),
+            availability.message()
         );
     }
 }

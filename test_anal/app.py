@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import os
 import re
-import time
-import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 from pydantic import BaseModel, Field
 
 
@@ -24,7 +23,7 @@ from pydantic import BaseModel, Field
 app = FastAPI(
     title="SpeechGym Report Service",
     version="1.0.0",
-    description="Микросервис генерации JSON-отчета по pitch на основе Whisper JSON и GigaChat.",
+    description="Микросервис генерации JSON-отчета по pitch на основе Whisper JSON и DeepSeek.",
 )
 
 
@@ -1139,84 +1138,40 @@ def format_model_scalar(value: Any) -> str:
 
 
 # ============================================================
-# 6. GIGACHAT CLIENT
+# 6. DEEPSEEK CLIENT (OPENAI SDK)
 # ============================================================
 
-@dataclass
-class GigaChatConfig: # Конфигурация нашего Гига Чат
-    auth_key: str
-    scope: str
+@dataclass(frozen=True)
+class DeepSeekConfig:
+    api_key: str = field(repr=False)
     model: str
     base_url: str
-    oauth_url: str
-    verify_ssl: bool
     timeout_sec: int
     temperature: float
     max_tokens: int
+    thinking: str = "disabled"
 
 
-class GigaChatClient: # Клиент нашего Гига Чат # Используем этот класс только для отправки сообщений
-    def __init__(self, config: GigaChatConfig):
-        self.config = config # Загружаем конфиг нашего ГигаЧат 
-        self._access_token: Optional[str] = None # Токен доступа
-        self._expires_at_ms: int = 0 # Истекает токен доступа
+class ModelProviderError(RuntimeError):
+    def __init__(self, status_code: int, code: str, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
 
-    def _auth_header_value(self) -> str: # Получаем текущий токен доступа
-        value = self.config.auth_key.strip()
 
-        if value.lower().startswith("basic "):
-            return value
-
-        return f"Basic {value}"
-
-    def get_access_token(self) -> str: # Отправить запрос к Гига Чат, чтобы получить токен доступа
-        now_ms = int(time.time() * 1000)
-
-        if self._access_token and now_ms < self._expires_at_ms - 60_000:
-            return self._access_token
-
-        headers = {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json",
-            "RqUID": str(uuid.uuid4()),
-            "Authorization": self._auth_header_value(),
-        }
-
-        data = {
-            "scope": self.config.scope,
-        }
-
-        response = requests.post(
-            self.config.oauth_url,
-            headers=headers,
-            data=data,
-            timeout=self.config.timeout_sec,
-            verify=self.config.verify_ssl,
+class DeepSeekClient:
+    def __init__(self, config: DeepSeekConfig, sdk_client: Optional[OpenAI] = None):
+        self.config = config
+        # Spring already retries transient service failures; avoid nested SDK retries.
+        self.sdk = sdk_client or OpenAI(
+            api_key=config.api_key,
+            base_url=config.base_url,
+            timeout=config.timeout_sec,
+            max_retries=0,
         )
 
-        if response.status_code != 200:
-            raise RuntimeError(
-                f"GigaChat OAuth error {response.status_code}: {response.text}"
-            )
-
-        payload = response.json()
-
-        token = payload.get("access_token")
-        expires_at = payload.get("expires_at")
-
-        if not token:
-            raise RuntimeError(
-                f"GigaChat OAuth response has no access_token: {payload}"
-            )
-
-        self._access_token = token
-
-        if isinstance(expires_at, int):
-            self._expires_at_ms = expires_at if expires_at > 10_000_000_000 else expires_at * 1000
-        else:
-            self._expires_at_ms = now_ms + 25 * 60 * 1000
-
-        return self._access_token
+    def close(self) -> None:
+        self.sdk.close()
 
     def chat_tagged(
         self,
@@ -1239,7 +1194,7 @@ class GigaChatClient: # Клиент нашего Гига Чат # Исполь
 
         try:
             return parse_tagged_model_response(raw_text, expected_root_tag)
-        except Exception:
+        except ValueError:
             repair_messages = [
                 {
                     "role": "system",
@@ -1258,45 +1213,45 @@ class GigaChatClient: # Клиент нашего Гига Чат # Исполь
             repaired_text = self._chat_text(repair_messages)
             return parse_tagged_model_response(repaired_text, expected_root_tag)
 
-    def _chat_text(self, messages: List[Dict[str, str]]) -> str: # Функция отправки сообщения в модель по API
-        token = self.get_access_token()
-
-        url = f"{self.config.base_url.rstrip('/')}/chat/completions"
-
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "Authorization": f"Bearer {token}",
-        }
-
-        body = {
+    def _chat_text(self, messages: List[Dict[str, str]]) -> str:
+        parameters = {
             "model": self.config.model,
             "messages": messages,
-            "temperature": self.config.temperature,
             "max_tokens": self.config.max_tokens,
+            "extra_body": {"thinking": {"type": self.config.thinking}},
         }
-
-        response = requests.post(
-            url,
-            headers=headers,
-            json=body,
-            timeout=self.config.timeout_sec,
-            verify=self.config.verify_ssl,
-        )
-
-        if response.status_code != 200:
-            raise RuntimeError(
-                f"GigaChat chat error {response.status_code}: {response.text}"
-            )
-
-        payload = response.json()
-
+        if self.config.thinking == "disabled":
+            parameters["temperature"] = self.config.temperature
         try:
-            return payload["choices"][0]["message"]["content"]
-        except Exception as exc:
-            raise RuntimeError(
-                f"Unexpected GigaChat response format: {payload}"
-            ) from exc
+            response = self.sdk.chat.completions.create(**parameters)
+        except APITimeoutError as exc:
+            raise ModelProviderError(504, "MODEL_TIMEOUT", "DeepSeek request timed out.") from exc
+        except APIConnectionError as exc:
+            raise ModelProviderError(502, "MODEL_CONNECTION_FAILED", "Cannot connect to DeepSeek.") from exc
+        except APIStatusError as exc:
+            if exc.status_code in (401, 403):
+                error = (424, "MODEL_AUTHENTICATION_FAILED", "DeepSeek rejected the API key or its permissions.")
+            elif exc.status_code == 402:
+                error = (424, "MODEL_INSUFFICIENT_BALANCE", "DeepSeek account has insufficient balance.")
+            elif exc.status_code == 429:
+                error = (503, "MODEL_RATE_LIMITED", "DeepSeek rate limit reached. Try again later.")
+            elif exc.status_code >= 500:
+                error = (502, "MODEL_UNAVAILABLE", "DeepSeek is temporarily unavailable.")
+            else:
+                error = (424, "MODEL_REQUEST_REJECTED", "DeepSeek rejected the configured model or request.")
+            raise ModelProviderError(*error) from exc
+
+        if not response.choices:
+            raise ModelProviderError(502, "MODEL_EMPTY_RESPONSE", "DeepSeek returned no choices.")
+        choice = response.choices[0]
+        if choice.finish_reason == "length":
+            raise ModelProviderError(
+                502, "MODEL_OUTPUT_TRUNCATED", "DeepSeek output exceeded DEEPSEEK_MAX_TOKENS."
+            )
+        content = choice.message.content
+        if not isinstance(content, str) or not content.strip():
+            raise ModelProviderError(502, "MODEL_EMPTY_RESPONSE", "DeepSeek returned empty content.")
+        return content.strip()
 
 
 # ============================================================
@@ -1709,7 +1664,7 @@ def validate_recommendations(data: Dict[str, Any]) -> Dict[str, Any]:
 # ============================================================
 
 class SpeechGymWorkflow: # Наш главный класс отвечающий за обаботку pitch-выступления
-    def __init__(self, client: GigaChatClient):
+    def __init__(self, client: DeepSeekClient):
         self.client = client
 
     def run(self, request_data: ReportRequest) -> Dict[str, Any]:
@@ -1854,40 +1809,36 @@ class SpeechGymWorkflow: # Наш главный класс отвечающий
 # 9. CONFIG
 # ============================================================
 
-def str_to_bool(value: str) -> bool:
-    return value.strip().lower() in {"1", "true", "yes", "y", "on"}
-
-
-def load_config() -> GigaChatConfig:
-    load_dotenv()
-
-    auth_key = os.getenv("GIGACHAT_AUTH_KEY", "").strip()
-
-    if not auth_key:
-        raise RuntimeError("Не задан GIGACHAT_AUTH_KEY")
-
-    return GigaChatConfig(
-        auth_key=auth_key,
-        scope=os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS").strip(),
-        model=os.getenv("GIGACHAT_MODEL", "GigaChat-Max").strip(),
-        base_url=os.getenv(
-            "GIGACHAT_BASE_URL",
-            "https://gigachat.devices.sberbank.ru/api/v1",
-        ).strip(),
-        oauth_url=os.getenv(
-            "GIGACHAT_OAUTH_URL",
-            "https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
-        ).strip(),
-        verify_ssl=str_to_bool(os.getenv("GIGACHAT_VERIFY_SSL", "true")),
-        timeout_sec=int(os.getenv("GIGACHAT_TIMEOUT_SEC", "180")),
-        temperature=float(os.getenv("GIGACHAT_TEMPERATURE", "0.2")),
-        max_tokens=int(os.getenv("GIGACHAT_MAX_TOKENS", "8000")),
-    )
+def load_config() -> DeepSeekConfig:
+    service_dir = Path(__file__).resolve().parent
+    load_dotenv(service_dir / ".env")
+    load_dotenv(service_dir.parent / ".env")
+    api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
+    if not api_key:
+        raise ModelProviderError(503, "MODEL_NOT_CONFIGURED", "DEEPSEEK_API_KEY is not configured.")
+    try:
+        config = DeepSeekConfig(
+            api_key=api_key,
+            model=os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip(),
+            base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip(),
+            timeout_sec=int(os.getenv("DEEPSEEK_TIMEOUT_SEC", "180")),
+            temperature=float(os.getenv("DEEPSEEK_TEMPERATURE", "0.2")),
+            max_tokens=int(os.getenv("DEEPSEEK_MAX_TOKENS", "15000")),
+            thinking=os.getenv("DEEPSEEK_THINKING", "disabled").strip().lower(),
+        )
+        if (not config.model or not config.base_url.startswith("https://")
+                or config.timeout_sec <= 0 or config.max_tokens <= 0
+                or not 0 <= config.temperature <= 2
+                or config.thinking not in {"enabled", "disabled"}):
+            raise ValueError("Invalid DeepSeek settings.")
+        return config
+    except ValueError as exc:
+        raise ModelProviderError(503, "MODEL_NOT_CONFIGURED", "Invalid DEEPSEEK configuration.") from exc
 
 
 def get_workflow() -> SpeechGymWorkflow:
     config = load_config()
-    client = GigaChatClient(config)
+    client = DeepSeekClient(config)
     return SpeechGymWorkflow(client)
 
 
@@ -1896,21 +1847,30 @@ def get_workflow() -> SpeechGymWorkflow:
 # ============================================================
 
 @app.post("/report")
-async def generate_report(payload: ReportRequest) -> JSONResponse:
+def generate_report(payload: ReportRequest) -> JSONResponse:
     try:
         workflow = get_workflow()
-        result = workflow.run(payload)
-        return JSONResponse(content=result)
+        try:
+            result = workflow.run(payload)
+            return JSONResponse(content=result)
+        finally:
+            workflow.client.close()
 
     except HTTPException:
         raise
+
+    except ModelProviderError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.code, "message": str(exc)},
+        ) from exc
 
     except Exception as exc:
         raise HTTPException(
             status_code=500,
             detail={
                 "error": "REPORT_GENERATION_FAILED",
-                "message": str(exc),
+                "message": "Unable to generate a valid speech report.",
             },
         )
 

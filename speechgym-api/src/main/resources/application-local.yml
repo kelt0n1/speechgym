@@ -44,9 +44,3 @@ app:
     max-attempts: 3
     initial-backoff: PT2S
     max-backoff: PT10S
-  storage:
-    minio:
-      endpoint: http://localhost:9000
-      access-key: minioadmin
-      secret-key: minioadmin
-      secure: false

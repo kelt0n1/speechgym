@@ -84,9 +84,7 @@ class VoiceAnalysisHttpClientTest {
             new AppProperties.RabbitProperties("exchange", "queue", "routing", "post-asr-queue", "post-asr-routing"),
             new AppProperties.StorageProperties(
                 "uploads",
-                "artifacts",
-                Duration.ofMinutes(15),
-                new AppProperties.MinioProperties("http://localhost:9000", "key", "secret", false)
+                "artifacts"
             ),
             new AppProperties.AsrProperties(
                 "http://localhost:8000",

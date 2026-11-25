@@ -29,7 +29,7 @@
   - API node handles file transfer directly
   - large-file scalability is lower than direct-to-object-storage uploads
 
-Presigned URLs are prepared at the abstraction level through `StorageService#createPresignedGetUrl(...)`, but presigned upload endpoints are intentionally not implemented yet.
+Files are stored in PostgreSQL through StorageService. S3 presigned URLs are not part of the current storage interface; downloads go through authenticated API endpoints.
 
 ### REQUIRE AGREEMENT: add presigned upload flow
 
@@ -89,3 +89,17 @@ Presigned URLs are prepared at the abstraction level through `StorageService#cre
 - Consequences:
   - foreign resource access returns `404`, not `403`
   - no `X-User-Id` or similar client-supplied ownership headers are trusted
+
+## ADR-007: PostgreSQL File Storage and Optional Models
+
+- Status: Accepted for local development
+- Decision: store audio, JSON and PDF in storage_objects.content (BYTEA),
+  retaining bucket/key identifiers as logical namespaces. Remove the MinIO SDK
+  and images. Keep existing migrations and add V7 for the binary table.
+- Consequences: file writes and metadata can share the same database transaction;
+  database backups and disk usage now include audio and report bytes. Existing
+  MinIO bytes require a separate transfer; metadata alone cannot recreate them.
+- Compose enables PostgreSQL, RabbitMQ and API by default. Analysis services use
+  optional asr/nlp/voice/models profiles and have no API startup dependency.
+- Rabbit listeners are disabled by default. Set ANALYSIS_WORKERS_ENABLED=true
+  and recreate the API after models are ready to process queued work.

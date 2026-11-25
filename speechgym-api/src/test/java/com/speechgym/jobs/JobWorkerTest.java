@@ -1,10 +1,13 @@
 package com.speechgym.jobs;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
@@ -12,6 +15,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -78,6 +87,87 @@ class JobWorkerTest {
 
     @Mock
     private PdfReportGenerator pdfReportGenerator;
+
+    @Test
+    void nlpFailureWaitsForVoiceBeforeMarkingJobFailed() throws Exception {
+        UUID jobId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        UUID uploadId = UUID.randomUUID();
+        UUID artifactId = UUID.randomUUID();
+        JobEntity job = new JobEntity();
+        ReflectionTestUtils.setField(job, "id", jobId);
+        job.setSessionId(sessionId);
+        UploadEntity upload = new UploadEntity();
+        upload.setBucketName("uploads");
+        upload.setObjectKey("demo.wav");
+        upload.setOriginalFilename("demo.wav");
+        upload.setContentType("audio/wav");
+        ArtifactEntity artifact = new ArtifactEntity();
+        artifact.setJobId(jobId);
+        artifact.setBucketName("artifacts");
+        artifact.setObjectKey("transcript.json");
+        SessionEntity session = new SessionEntity();
+        session.setDurationTargetSeconds(60);
+        ObjectMapper objectMapper = new ObjectMapper();
+        byte[] transcript = objectMapper.writeValueAsBytes(new AsrTranscription(1.0, "ru", 1.0, List.of()));
+        when(jobService.getJobForWorker(jobId)).thenReturn(job);
+        when(artifactRepository.findById(artifactId)).thenReturn(Optional.of(artifact));
+        when(uploadService.getUploadForWorker(uploadId)).thenReturn(upload);
+        when(sessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(storageService.getObject("artifacts", "transcript.json"))
+            .thenReturn(new StoredObject(transcript, "application/json", transcript.length));
+        when(storageService.getObject("uploads", "demo.wav"))
+            .thenReturn(new StoredObject(new byte[] {1}, "audio/wav", 1));
+
+        CountDownLatch voiceStarted = new CountDownLatch(1);
+        CountDownLatch releaseVoice = new CountDownLatch(1);
+        CountDownLatch nlpFailed = new CountDownLatch(1);
+        when(voiceAnalysisClient.analyze(any())).thenAnswer(invocation -> {
+            voiceStarted.countDown();
+            if (!releaseVoice.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Test did not release voice analysis.");
+            }
+            return VoiceAnalysisResponse.unavailable(sessionId.toString(), "OFFLINE", "Voice unavailable.");
+        });
+        when(speechReportClient.generateReport(any(), any(), anyInt(), any())).thenAnswer(invocation -> {
+            if (!voiceStarted.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Voice analysis did not start.");
+            }
+            nlpFailed.countDown();
+            throw new IllegalStateException("Report service unavailable.");
+        });
+
+        ExecutorService analysisExecutor = Executors.newFixedThreadPool(2);
+        ExecutorService consumerExecutor = Executors.newSingleThreadExecutor();
+        try {
+            JobWorker worker = new JobWorker(
+                jobService, uploadService, storageService, asrClient, speechReportClient,
+                voiceAnalysisClient, artifactService, artifactRepository, jobPublisher,
+                reportRepository, sessionRepository, pdfReportGenerator, objectMapper, analysisExecutor
+            );
+            CompletableFuture<Void> processing = CompletableFuture.runAsync(
+                () -> worker.consumePostAsr(new PostAsrJobMessage(jobId, UUID.randomUUID(), sessionId, uploadId, artifactId)),
+                consumerExecutor
+            );
+            assertThat(nlpFailed.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> processing.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+            verify(jobService, never()).markFailed(any(), any(), any());
+            releaseVoice.countDown();
+            processing.get(5, TimeUnit.SECONDS);
+
+            var order = inOrder(jobService);
+            order.verify(jobService).markStageCompleted(eq(jobId), eq(JobStatus.RUNNING_VOICE), eq(85), any(), any());
+            order.verify(jobService).markFailed(eq(jobId), eq("WORKER_ERROR"), any());
+            verify(jobService, never()).markDone(any());
+        }
+        finally {
+            releaseVoice.countDown();
+            consumerExecutor.shutdownNow();
+            analysisExecutor.shutdownNow();
+            assertThat(consumerExecutor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(analysisExecutor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
 
     @Test
     void consumeLoadsAudioFromStorageAndStoresRawAsrTranscript() throws Exception {
@@ -181,7 +271,7 @@ class JobWorkerTest {
                         )
                     )
                 ),
-                new ReportAnalysisResponse.Meta("investor_pitch", "ru", 420, 1.2, "0:01", 100, true, "GigaChat-Max")
+                new ReportAnalysisResponse.Meta("investor_pitch", "ru", 420, 1.2, "0:01", 100, true, "deepseek-flash")
             ));
         when(voiceAnalysisClient.analyze(any()))
             .thenReturn(new VoiceAnalysisResponse(

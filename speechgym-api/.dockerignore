@@ -1,0 +1,7 @@
+target/
+.m2*/
+.codex-backup/
+.env
+.env.*
+.git/
+.idea/

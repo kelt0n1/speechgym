@@ -195,6 +195,8 @@ public class JobWorker {
             analysisExecutor
         );
 
+        // A late sibling must not overwrite FAILED with a running-stage status.
+        CompletableFuture.allOf(nlpFuture, voiceFuture).join();
         ReportAnalysisResponse analysis = nlpFuture.join();
         VoiceStageResult voiceStage = voiceFuture.join();
 

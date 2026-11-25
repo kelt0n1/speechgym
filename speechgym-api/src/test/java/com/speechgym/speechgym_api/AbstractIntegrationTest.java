@@ -2,18 +2,17 @@ package com.speechgym.speechgym_api;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.when;
 
-import java.net.URI;
-import java.time.Duration;
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Import;
@@ -30,12 +29,14 @@ import com.speechgym.common.idempotency.IdempotencyKeyRepository;
 import com.speechgym.jobs.JobEventRepository;
 import com.speechgym.jobs.JobPublisher;
 import com.speechgym.jobs.JobRepository;
+import com.speechgym.jobs.AnalysisAvailability;
+import com.speechgym.jobs.AnalysisAvailabilityService;
 import com.speechgym.jobs.PostAsrJobMessage;
 import com.speechgym.jobs.ProcessJobMessage;
 import com.speechgym.reports.ReportRepository;
 import com.speechgym.sessions.SessionRepository;
 import com.speechgym.storage.StorageService;
-import com.speechgym.storage.StoredObject;
+import com.speechgym.storage.StorageObjectRepository;
 import com.speechgym.uploads.UploadRepository;
 
 @SpringBootTest
@@ -67,6 +68,9 @@ abstract class AbstractIntegrationTest {
     protected StorageService storageService;
 
     @Autowired
+    protected StorageObjectRepository storageObjectRepository;
+
+    @Autowired
     protected IdempotencyKeyRepository idempotencyKeyRepository;
 
     @Autowired
@@ -75,8 +79,13 @@ abstract class AbstractIntegrationTest {
     @Autowired
     protected UserRepository userRepository;
 
+    @MockBean
+    protected AnalysisAvailabilityService analysisAvailability;
+
     @BeforeEach
     void cleanDatabase() {
+        when(analysisAvailability.status()).thenReturn(AnalysisAvailability.ready());
+        doCallRealMethod().when(analysisAvailability).requireAvailable();
         reportRepository.deleteAll();
         artifactRepository.deleteAll();
         jobEventRepository.deleteAll();
@@ -86,6 +95,7 @@ abstract class AbstractIntegrationTest {
         idempotencyKeyRepository.deleteAll();
         subscriptionRepository.deleteAll();
         userRepository.deleteAll();
+        storageObjectRepository.deleteAll();
     }
 
     protected String registerAndLogin(String email) throws Exception {
@@ -154,40 +164,6 @@ abstract class AbstractIntegrationTest {
 
     @TestConfiguration
     static class TestStorageConfiguration {
-        @Bean
-        @Primary
-        StorageService storageService() {
-            return new StorageService() {
-                private final Map<String, StoredObject> objects = new ConcurrentHashMap<>();
-
-                @Override
-                public void putObject(
-                    String bucketName,
-                    String objectKey,
-                    java.io.InputStream inputStream,
-                    long sizeBytes,
-                    String contentType
-                ) {
-                    try {
-                        objects.put(bucketName + ":" + objectKey, new StoredObject(inputStream.readAllBytes(), contentType, sizeBytes));
-                    }
-                    catch (java.io.IOException exception) {
-                        throw new IllegalStateException(exception);
-                    }
-                }
-
-                @Override
-                public StoredObject getObject(String bucketName, String objectKey) {
-                    return objects.get(bucketName + ":" + objectKey);
-                }
-
-                @Override
-                public URI createPresignedGetUrl(String bucketName, String objectKey, Duration ttl) {
-                    return URI.create("http://example.test/" + bucketName + "/" + objectKey);
-                }
-            };
-        }
-
         @Bean
         @Primary
         JobPublisher jobPublisher(AppProperties properties) {

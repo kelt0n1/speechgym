@@ -15,6 +15,9 @@ public record JobStatusResponse(
     String errorMessage,
     Instant createdAt,
     Instant startedAt,
-    Instant finishedAt
+    Instant finishedAt,
+    boolean processingAvailable,
+    String waitingReason,
+    String waitingMessage
 ) {
 }

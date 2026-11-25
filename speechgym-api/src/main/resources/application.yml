@@ -20,6 +20,7 @@ spring:
     password: speechgym
     listener:
       simple:
+        auto-startup: ${ANALYSIS_WORKERS_ENABLED:false}
         default-requeue-rejected: false
         concurrency: 2
         max-concurrency: 2
@@ -48,6 +49,8 @@ management:
         include: health,info
   endpoint:
     health:
+      probes:
+        enabled: true
       show-details: always
 
 logging:
@@ -73,12 +76,6 @@ app:
   storage:
     uploads-bucket: speechgym-uploads
     artifacts-bucket: speechgym-artifacts
-    presigned-url-ttl: PT15M
-    minio:
-      endpoint: http://localhost:9000
-      access-key: minioadmin
-      secret-key: minioadmin
-      secure: false
   asr:
     base-url: http://localhost:8000
     transcribe-path: /transcribe

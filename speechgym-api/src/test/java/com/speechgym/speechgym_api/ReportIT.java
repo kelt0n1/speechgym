@@ -4,6 +4,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -58,6 +59,10 @@ class ReportIT extends AbstractIntegrationTest {
         artifact.setMetadataJson(Map.of("source", "test"));
         artifact = artifactRepository.save(artifact);
 
+        byte[] pdfContent = "%PDF-1.7\nTest report".getBytes(StandardCharsets.UTF_8);
+        storageService.putObject("speechgym-artifacts", artifact.getObjectKey(),
+            new ByteArrayInputStream(pdfContent), pdfContent.length, "application/pdf");
+
         String analysisObjectKey = "analysis/" + jobId + ".json";
         String analysisJson = """
             {
@@ -100,7 +105,7 @@ class ReportIT extends AbstractIntegrationTest {
                 "actual_duration": "4:48",
                 "actual_speaking_rate_wpm": 155,
                 "notes_used": true,
-                "model": "GigaChat-Max"
+                "model": "deepseek-flash"
               }
             }
             """;
@@ -139,6 +144,15 @@ class ReportIT extends AbstractIntegrationTest {
         report.setImprovements(List.of("Tighter close"));
         report.setRecommendations(List.of("Pause before key points"));
         report = reportRepository.save(report);
+
+        mockMvc.perform(get("/api/v1/reports/{reportId}/pdf", report.getId())
+                .header("Authorization", "Bearer " + ownerToken))
+            .andExpect(status().isOk())
+            .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+            .andExpect(content().bytes(pdfContent));
+        mockMvc.perform(get("/api/v1/reports/{reportId}/pdf", report.getId())
+                .header("Authorization", "Bearer " + otherToken))
+            .andExpect(status().isNotFound());
 
         mockMvc.perform(get("/api/v1/sessions/{sessionId}/reports", sessionId)
                 .header("Authorization", "Bearer " + ownerToken))
