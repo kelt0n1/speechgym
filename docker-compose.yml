@@ -61,7 +61,7 @@ services:
   speechgym-report-service:
     profiles: ["models", "nlp"]
     build:
-      context: ./test_anal
+      context: ./speech_analytics
     container_name: speechgym-report-service
     env_file:
       - ./.env

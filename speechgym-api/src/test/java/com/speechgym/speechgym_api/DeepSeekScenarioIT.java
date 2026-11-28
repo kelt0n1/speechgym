@@ -55,7 +55,7 @@ class DeepSeekScenarioIT extends AbstractIntegrationTest {
     void liveDeepSeekReportCompletesPipelineAndIsAvailableAsJsonAndPdf() throws Exception {
         Path liveReport = Path.of(System.getProperty("speechgym.deepseek.report"));
         ReportAnalysisResponse analysis = objectMapper.readValue(Files.readAllBytes(liveReport), ReportAnalysisResponse.class);
-        var request = objectMapper.readTree(Files.readString(Path.of("../test_anal/tests/fixtures/pitch_request.json")));
+        var request = objectMapper.readTree(Files.readString(Path.of("../speech_analytics/tests/fixtures/pitch_request.json")));
         AsrTranscription transcription = objectMapper.treeToValue(request.get("whisper_json"), AsrTranscription.class);
         assertThat(analysis.meta().model()).isEqualTo("deepseek-flash");
         assertThat(analysis.report().recommendations().changes()).isNotEmpty();

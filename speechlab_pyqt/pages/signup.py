@@ -47,7 +47,7 @@ class SignUpPage(QWidget):
         logo_row.setSpacing(10)
         logo_row.setAlignment(Qt.AlignCenter)
         mic_box = IconBox('🎙', size=40, bg=C['indigo_600'], fg='white', radius=10, font_size=18)
-        brand = make_label('SpeechGym', size=20, weight=QFont.Bold, color=C['slate_900'])
+        brand = make_label('SpeechThesis', size=20, weight=QFont.Bold, color=C['slate_900'])
         logo_row.addWidget(mic_box)
         logo_row.addWidget(brand)
         cl.addLayout(logo_row)

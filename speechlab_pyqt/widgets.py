@@ -4,7 +4,7 @@ from PyQt5.QtWidgets import (
     QWidget, QLabel, QFrame, QVBoxLayout, QHBoxLayout,
     QGraphicsDropShadowEffect, QSizePolicy, QScrollArea
 )
-from PyQt5.QtCore import Qt, QRect, QTimer, pyqtSignal, QPoint
+from PyQt5.QtCore import Qt, QRect, QRectF, QTimer, pyqtSignal, QPoint
 from PyQt5.QtGui import (
     QPainter, QColor, QBrush, QPen, QFont, QLinearGradient, QPixmap, QPainterPath
 )
@@ -79,7 +79,7 @@ class AvatarLabel(QWidget):
         p.drawEllipse(r)
         if not self._pixmap.isNull():
             path = QPainterPath()
-            path.addEllipse(r)
+            path.addEllipse(QRectF(r))
             p.setClipPath(path)
             scaled = self._pixmap.scaled(r.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
             x = r.x() + (r.width() - scaled.width()) // 2

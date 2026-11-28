@@ -248,7 +248,7 @@ class SessionSettingsDialog(QDialog):
 
         form_layout.addWidget(make_label("Название выступления *", size=14, weight=QFont.Medium, color=C["slate_700"]))
         self.title_input = QLineEdit()
-        self.title_input.setPlaceholderText("Например: Презентация продаж за 4 квартал")
+        self.title_input.setPlaceholderText("Например: Защита ВКР — анализ речевых характеристик")
         self.title_input.setStyleSheet(project_input_style())
         self.title_input.setFixedHeight(44)
         form_layout.addWidget(self.title_input)
@@ -256,7 +256,7 @@ class SessionSettingsDialog(QDialog):
         if not self._compact:
             form_layout.addWidget(make_label("Цель / сценарий", size=14, weight=QFont.Medium, color=C["slate_700"]))
             self.goal_input = QLineEdit()
-            self.goal_input.setPlaceholderText("Например: заседание совета директоров, выступление на конференции")
+            self.goal_input.setPlaceholderText("Например: защита ВКР, доклад по НИР, научная конференция")
             self.goal_input.setStyleSheet(project_input_style())
             self.goal_input.setFixedHeight(44)
             form_layout.addWidget(self.goal_input)
@@ -323,7 +323,7 @@ class SessionSettingsDialog(QDialog):
         form_layout.addWidget(make_label("Дополнительные заметки (необязательно)", size=14, weight=QFont.Medium, color=C["slate_700"]))
         self.notes_input = QTextEdit()
         self.notes_input.setPlaceholderText(
-            "Укажите, на что особенно обратить внимание, какие есть опасения или дополнительный контекст..."
+            "Укажите тему ВКР или НИР, требования комиссии. Для проверки терминов добавьте определения и их источники."
         )
         self.notes_input.setStyleSheet(project_textarea_style())
         self.notes_input.setFixedHeight(110)

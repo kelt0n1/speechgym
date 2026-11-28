@@ -74,7 +74,7 @@ public class ReportService {
             .contentType(MediaType.APPLICATION_PDF)
             .header(
                 HttpHeaders.CONTENT_DISPOSITION,
-                ContentDisposition.attachment().filename("speechgym-report-" + reportId + ".pdf").build().toString()
+                ContentDisposition.attachment().filename("speechthesis-report-" + reportId + ".pdf").build().toString()
             )
             .body(storedObject.content());
     }
@@ -106,6 +106,7 @@ public class ReportService {
             mapRecommendationDetails(detailedRecommendations.changes()),
             mapAnalysisMeta(analysis.meta()),
             mapVoiceAnalysis(voiceAnalysis),
+            analysis.report().terminology(),
             report.getCreatedAt()
         );
     }

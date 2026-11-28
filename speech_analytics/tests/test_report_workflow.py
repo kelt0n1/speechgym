@@ -20,7 +20,8 @@ class ReportWorkflowTests(unittest.TestCase):
         outputs = [
             "<passport_pitch><strengths><item>Clear audience</item></strengths>"
             "<blockers><item>Clarify pilot</item></blockers>"
-            "<next_version_changes><item>Explicit ask</item></next_version_changes></passport_pitch>",
+            "<next_version_changes><item>Explicit ask</item></next_version_changes>"
+            "<terminology><items></items></terminology></passport_pitch>",
             f"<next_pitch_draft><title>Pilot pitch</title><full_text>{transcript}</full_text></next_pitch_draft>",
             f"<next_pitch><title>Pilot pitch</title><blocks><block><label>Pitch</label>"
             f"<text>{transcript}</text></block></blocks></next_pitch>",
@@ -52,6 +53,7 @@ class ReportWorkflowTests(unittest.TestCase):
         self.assertEqual(result["report"]["next_pitch"]["full_text"], transcript)
         self.assertTrue(result["report"]["next_pitch"]["blocks"])
         self.assertEqual(len(result["report"]["recommendations"]["changes"]), 1)
+        self.assertTrue(result["report"]["terminology"]["available"])
         self.assertIn(payload["notes"], requests[0]["messages"][1]["content"])
         self.assertIn("Clear audience", requests[1]["messages"][1]["content"])
 

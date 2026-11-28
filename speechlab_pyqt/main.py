@@ -4,10 +4,10 @@ import sys
 import os
 import site
 import importlib
+import importlib.util
 from pathlib import Path
 
 
-os.environ['QT_QPA_PLATFORM_PLUGIN_PATH'] = 'C:\\Users\\Наталья Борисовна\\Desktop\\SpeechGym\\speechlab_pyqt\\.venv\\Lib\\site-packages\\PyQt5\\Qt5\\plugins\\platforms'
 
 
 # Ensure the speechlab_pyqt folder is importable when run from any directory
@@ -123,11 +123,22 @@ def _configure_qt_plugins():
         Path(sys.prefix) / 'Lib' / 'site-packages' / 'PyQt5' / 'Qt5' / 'plugins' / 'platforms',
         APP_DIR.parent / '.venv' / 'Lib' / 'site-packages' / 'PyQt5' / 'Qt5' / 'plugins' / 'platforms',
     ]
+    qt_spec = importlib.util.find_spec('PyQt5')
+    if qt_spec and qt_spec.origin:
+        candidates.insert(0, Path(qt_spec.origin).parent / 'Qt5' / 'plugins' / 'platforms')
     for plugin_dir in candidates:
         plugin_path = str(plugin_dir)
-        if plugin_path.isascii() and (plugin_dir / 'qwindows.dll').exists():
+        if sys.platform == 'win32' and not plugin_path.isascii():
+            # Qt 5 can misread a Cyrillic installation path. Use its Windows alias.
+            import ctypes
+            short_path = ctypes.create_unicode_buffer(32768)
+            if ctypes.windll.kernel32.GetShortPathNameW(plugin_path, short_path, len(short_path)):
+                plugin_path = short_path.value
+        if sys.platform == 'win32' and (Path(plugin_path) / 'qwindows.dll').exists():
+            plugin_dir = Path(plugin_path)
             qt_bin = plugin_dir.parent.parent / 'bin'
             os.environ['QT_QPA_PLATFORM_PLUGIN_PATH'] = plugin_path
+            os.environ['QT_PLUGIN_PATH'] = str(plugin_dir.parent)
             if qt_bin.exists():
                 os.environ['PATH'] = str(qt_bin) + os.pathsep + os.environ.get('PATH', '')
                 if hasattr(os, 'add_dll_directory'):
@@ -151,7 +162,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('SpeechGym — ИИ для выступлений')
+        self.setWindowTitle('SpeechThesis — подготовка к защите ВКР и НИР')
         self.resize(1400, 900)
         self.setMinimumSize(1100, 700)
         self.current_theme = 'light'

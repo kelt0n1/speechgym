@@ -189,9 +189,19 @@ class DashboardPage(QWidget):
         so_lay = QHBoxLayout(signout_section)
         so_lay.setContentsMargins(12, 10, 12, 10)
 
-        btn_signout = QPushButton('⬅  Выйти')
-        btn_signout.setStyleSheet(BTN_GHOST)
-        btn_signout.setFixedHeight(36)
+        btn_signout = QPushButton('Выйти из аккаунта')
+        btn_signout.setStyleSheet(f"""
+            QPushButton {{
+                background: {C['white']}; color: {C['slate_700']};
+                border: 1px solid {C['slate_200']}; border-radius: 10px;
+                padding: 10px 16px; font-size: 14px; font-weight: 600;
+                text-align: left;
+            }}
+            QPushButton:hover {{ background: {C['red_50']}; color: {C['red_700']}; border-color: {C['red_200']}; }}
+            QPushButton:pressed {{ background: {C['red_100']}; }}
+            QPushButton:focus {{ border: 2px solid {C['indigo_600']}; }}
+        """)
+        btn_signout.setFixedHeight(44)
         btn_signout.setCursor(Qt.PointingHandCursor)
         btn_signout.clicked.connect(self._sign_out)
         so_lay.addWidget(btn_signout)
@@ -213,12 +223,6 @@ class DashboardPage(QWidget):
         cw_lay.setSpacing(0)
 
         # Header
-        badge = BadgePill('＋', 'Новое выступление',
-                          bg=C['indigo_100'], border=C['indigo_200'],
-                          icon_color=C['indigo_600'], text_color=C['indigo_900'])
-        cw_lay.addWidget(badge, 0, Qt.AlignLeft)
-        cw_lay.addSpacing(16)
-
         cw_lay.addWidget(
             make_label('Настройте параметры выступления', size=32,
                        weight=QFont.Bold, color=C['slate_900'])
@@ -240,7 +244,7 @@ class DashboardPage(QWidget):
         fc_lay.addWidget(make_label('Название выступления *', size=14, weight=QFont.Medium,
                                     color=C['slate_700']))
         self.title_input = QLineEdit()
-        self.title_input.setPlaceholderText('Например: Презентация продаж за 4 квартал')
+        self.title_input.setPlaceholderText('Например: Защита ВКР — анализ речевых характеристик')
         self.title_input.setStyleSheet(project_input_style())
         self.title_input.setFixedHeight(44)
         fc_lay.addWidget(self.title_input)
@@ -258,7 +262,7 @@ class DashboardPage(QWidget):
                                     weight=QFont.Medium, color=C['slate_700']))
         self.notes_input = QTextEdit()
         self.notes_input.setPlaceholderText(
-            "Укажите, на что особенно обратить внимание, какие есть опасения или дополнительный контекст..."
+            "Укажите тему ВКР или НИР, требования комиссии. Для проверки терминов добавьте определения и их источники."
         )
         self.notes_input.setStyleSheet(project_textarea_style())
         self.notes_input.setFixedHeight(110)

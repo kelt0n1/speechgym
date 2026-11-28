@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import com.speechgym.reports.ReportAnalysisResponse.Terminology;
 
 public record ReportSummaryResponse(
     UUID reportId,
@@ -25,6 +26,7 @@ public record ReportSummaryResponse(
     List<RecommendationDetailResponse> recommendationDetails,
     AnalysisMetaResponse analysisMeta,
     VoiceAnalysisReportResponse voiceAnalysis,
+    Terminology terminology,
     Instant createdAt
 ) {
     public ReportSummaryResponse {
@@ -37,6 +39,7 @@ public record ReportSummaryResponse(
         recommendationDetails = recommendationDetails == null ? List.of() : List.copyOf(recommendationDetails);
         analysisMeta = analysisMeta == null ? new AnalysisMetaResponse(null, null, null, null, null, null, null, null) : analysisMeta;
         voiceAnalysis = voiceAnalysis == null ? VoiceAnalysisReportResponse.unavailable("UNAVAILABLE", "Voice analysis unavailable.") : voiceAnalysis;
+        terminology = terminology == null ? new Terminology(false, null, null) : terminology;
     }
 
     public record NextVersionResponse(

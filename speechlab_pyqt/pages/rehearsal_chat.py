@@ -1,4 +1,4 @@
-﻿# pages/rehearsal_chat.py — Rehearsal chat / upload / analysis page
+# pages/rehearsal_chat.py — Rehearsal chat / upload / analysis page
 
 from collections import defaultdict
 from copy import deepcopy
@@ -95,7 +95,7 @@ def localize_job_stage(stage) -> str:
 
 # ── Mock analysis data ─────────────────────────────────────────────────────────
 MOCK_REPORT = {
-    'reportTitle': 'Разбор текущей версии питча',
+    'reportTitle': 'Разбор научного доклада',
     'reportSubtitle': 'Что исправить перед следующим выступлением',
     'context': {
         'timeLimit': '5 минут',
@@ -586,7 +586,7 @@ class ReportWidget(QFrame):
         f_lay = QHBoxLayout(footer)
         f_lay.setContentsMargins(28, 12, 28, 12)
         from datetime import date
-        f_lbl = QLabel(f"Сформировано SpeechGym AI  •  {date.today().strftime('%d.%m.%Y')}")
+        f_lbl = QLabel(f"Сформировано SpeechThesis AI  •  {date.today().strftime('%d.%m.%Y')}")
         f_lbl.setAlignment(Qt.AlignCenter)
         f_lbl.setStyleSheet(f'font-size: 12px; color: {C["slate_500"]}; '
                             f'background: transparent; border: none;')
@@ -699,9 +699,10 @@ class VoiceMetricChart(QWidget):
 class PitchReportWidget(QFrame):
     _uid = 0
     TABS = (
-        ('passport', 'Паспорт питча'),
+        ('passport', 'Паспорт доклада'),
         ('newVersion', 'Следующая версия'),
         ('recommendations', 'Рекомендации'),
+        ('terminology', 'Научные термины'),
         ('voiceAnalysis', 'Голосовой анализ'),
     )
 
@@ -748,12 +749,12 @@ class PitchReportWidget(QFrame):
 
         title_col = QVBoxLayout()
         title_col.setSpacing(4)
-        brand = QLabel('SpeechGym')
+        brand = QLabel('SpeechThesis')
         brand.setStyleSheet(
             f'color: {C["slate_500"]}; font-size: 11px; font-weight: 700; '
             'letter-spacing: 1px; background: transparent; border: none;'
         )
-        title = QLabel(self._data.get('reportTitle') or 'Разбор текущей версии питча')
+        title = QLabel(self._data.get('reportTitle') or 'Разбор научного доклада')
         title.setStyleSheet(
             f'color: {C["slate_900"]}; font-size: 22px; font-weight: 700; '
             'background: transparent; border: none;'
@@ -794,17 +795,17 @@ class PitchReportWidget(QFrame):
         top_row.addWidget(btn_dl, 0, Qt.AlignTop)
         header_layout.addLayout(top_row)
 
-        tabs_row = QHBoxLayout()
-        tabs_row.setSpacing(10)
+        self._tabs_layout = QGridLayout()
+        self._tabs_layout.setSpacing(10)
         for tab_key, label in self.TABS:
             button = QPushButton(label)
             button.setCursor(Qt.PointingHandCursor)
             button.setFixedHeight(38)
             button.clicked.connect(lambda _, tab_key=tab_key: self._set_active_tab(tab_key))
             self._tab_buttons[tab_key] = button
-            tabs_row.addWidget(button)
-        tabs_row.addStretch()
-        header_layout.addLayout(tabs_row)
+            tab_index = len(self._tab_buttons) - 1
+            self._tabs_layout.addWidget(button, tab_index // 3, tab_index % 3)
+        header_layout.addLayout(self._tabs_layout)
         root.addWidget(header)
 
         self.content_host = QWidget()
@@ -819,11 +820,13 @@ class PitchReportWidget(QFrame):
         self._new_version_page, self._new_version_layout = self._build_page()
         self._recommendations_page, self._recommendations_layout = self._build_page()
         self._voice_analysis_page, self._voice_analysis_layout = self._build_page()
+        self._terminology_page, self._terminology_layout = self._build_page()
         self._tab_pages = {
             'passport': self._passport_page,
             'newVersion': self._new_version_page,
             'recommendations': self._recommendations_page,
             'voiceAnalysis': self._voice_analysis_page,
+            'terminology': self._terminology_page,
         }
         self._active_page = None
 
@@ -831,6 +834,7 @@ class PitchReportWidget(QFrame):
         self._populate_new_version_page()
         self._populate_recommendations_page()
         self._populate_voice_analysis_page()
+        self._populate_terminology_page()
         self._refresh_tab_buttons()
         self._set_active_tab('passport')
         QTimer.singleShot(0, self._sync_active_tab_height)
@@ -850,7 +854,7 @@ class PitchReportWidget(QFrame):
         footer_layout = QHBoxLayout(footer)
         footer_layout.setContentsMargins(28, 12, 28, 12)
         from datetime import date
-        footer_label = QLabel(f"Сформировано SpeechGym AI  •  {date.today().strftime('%d.%m.%Y')}")
+        footer_label = QLabel(f"Сформировано SpeechThesis AI  •  {date.today().strftime('%d.%m.%Y')}")
         footer_label.setAlignment(Qt.AlignCenter)
         footer_label.setStyleSheet(
             f'font-size: 12px; color: {C["slate_500"]}; background: transparent; border: none;'
@@ -956,6 +960,9 @@ class PitchReportWidget(QFrame):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        columns = 3 if self.width() < 900 else len(self.TABS)
+        for index, button in enumerate(self._tab_buttons.values()):
+            self._tabs_layout.addWidget(button, index // columns, index % columns)
         QTimer.singleShot(0, self._sync_active_tab_height)
 
     def _refresh_tab_buttons(self):
@@ -1152,7 +1159,7 @@ class PitchReportWidget(QFrame):
             full_text = str(next_version.get('fullText') or next_version.get('full_text') or '').strip()
             if full_text:
                 blocks = [{
-                    'title': next_version.get('title') or 'Следующая версия pitch',
+                    'title': next_version.get('title') or 'Следующая версия доклада',
                     'content': full_text,
                 }]
 
@@ -1272,6 +1279,37 @@ class PitchReportWidget(QFrame):
             self._recommendations_layout.addWidget(card)
 
 
+
+    def _populate_terminology_page(self):
+        layout = self._terminology_layout
+        data = self._data.get('terminology') or {}
+        layout.addWidget(make_label('Проверка научных терминов', size=20, weight=QFont.Bold, wrap=True))
+        layout.addWidget(make_label(
+            'Употребление терминов сверяется с определениями из заметок к выступлению. '
+            'Без опорного определения вывод модели требует проверки по научному источнику. '
+            'Учитывайте возможные ошибки распознавания аудио.',
+            size=13, color=C['slate_600'], wrap=True,
+        ))
+        items = data.get('items') or []
+        if not items:
+            message = ('Научные термины для проверки не выделены.' if data.get('available')
+                       else 'В этом отчёте проверка терминов отсутствует. Запустите новый анализ записи.')
+            layout.addWidget(make_label(message, size=14, color=C['slate_600'], wrap=True))
+            return
+        if data.get('summary'):
+            layout.addWidget(make_label(data['summary'], size=14, wrap=True))
+        labels = {'correct': 'Соответствует определению', 'incorrect': 'Есть расхождение',
+                  'needs_review': 'Требует проверки'}
+        for item in items:
+            status = labels.get(item.get('status'), 'Требует проверки')
+            details = [f"Статус: {status}"]
+            for key, label in (('quote', 'Фрагмент доклада'), ('definition', 'Опорное определение'),
+                               ('source', 'Основание'),
+                               ('explanation', 'Комментарий'), ('suggestion', 'Рекомендация')):
+                if item.get(key):
+                    details.append(f"{label}: {item[key]}")
+            tone = {'correct': 'success', 'incorrect': 'warning'}.get(item.get('status'), 'neutral')
+            layout.addWidget(self._make_section_card(item.get('term') or 'Термин', details, tone=tone))
 
     def _populate_voice_analysis_page(self):
         self._clear_layout(self._voice_analysis_layout)
@@ -1633,8 +1671,7 @@ class RehearsalChatPage(QWidget):
             return
 
         rehearsal = self._config.get('rehearsal', {})
-        self.header_title.setText(rehearsal.get('title', 'Сессия выступления'))
-        self.header_sub.setText(rehearsal.get('scenario', ''))
+        self._apply_session_header(rehearsal)
         self.btn_edit_settings.setEnabled(False)
         self._load_existing(rehearsal)
 
@@ -1821,8 +1858,13 @@ class RehearsalChatPage(QWidget):
         self.inner_lay.addWidget(ai_w)
 
     def _apply_session_header(self, session: dict):
-        self.header_title.setText(session.get('title') or 'Сессия выступления')
-        self.header_sub.setText(session.get('goal') or session.get('scenario') or '')
+        title = str(session.get('title') or 'Сессия выступления').strip()
+        subtitle = str(session.get('goal') or session.get('scenario') or '').strip()
+        if ' '.join(subtitle.split()).casefold() == ' '.join(title.split()).casefold():
+            subtitle = ''
+        self.header_title.setText(title)
+        self.header_sub.setText(subtitle)
+        self.header_sub.setVisible(bool(subtitle))
 
     def _ensure_settings_prompt_visible(self, *, scroll=False):
         prompt_text = session_prompt_text(self._session, compact=True)
@@ -2667,6 +2709,7 @@ class RehearsalChatPage(QWidget):
             recommendation_details=report.get('recommendationDetails') or [],
             analysis_meta=analysis_meta,
             voice_analysis=report.get('voiceAnalysis') or {},
+            terminology=report.get('terminology') or {},
         )
 
     def _build_report_payload(
@@ -2683,6 +2726,7 @@ class RehearsalChatPage(QWidget):
         recommendation_details: list[dict] | None = None,
         analysis_meta: dict | None = None,
         voice_analysis: dict | None = None,
+        terminology: dict | None = None,
     ) -> dict:
         strengths = [str(item).strip() for item in (strengths or []) if str(item).strip()]
         blockers = [str(item).strip() for item in (blockers or []) if str(item).strip()]
@@ -2691,7 +2735,7 @@ class RehearsalChatPage(QWidget):
         recommendations_summary = [str(item).strip() for item in (recommendations_summary or []) if str(item).strip()]
 
         report_data = {
-            'reportTitle': '\u0420\u0430\u0437\u0431\u043e\u0440 \u0442\u0435\u043a\u0443\u0449\u0435\u0439 \u0432\u0435\u0440\u0441\u0438\u0438 \u043f\u0438\u0442\u0447\u0430',
+            'reportTitle': 'Разбор научного доклада',
             'reportSubtitle': '\u0427\u0442\u043e \u0438\u0441\u043f\u0440\u0430\u0432\u0438\u0442\u044c \u043f\u0435\u0440\u0435\u0434 \u0441\u043b\u0435\u0434\u0443\u044e\u0449\u0438\u043c \u0432\u044b\u0441\u0442\u0443\u043f\u043b\u0435\u043d\u0438\u0435\u043c',
             'context': {},
             'strengths': strengths[:4],
@@ -2701,6 +2745,7 @@ class RehearsalChatPage(QWidget):
             'recommendationsSummary': recommendations_summary[:7] or recommendations[:7],
             'recommendations': self._map_recommendation_details(recommendation_details),
             'voiceAnalysis': voice_analysis or {},
+            'terminology': terminology or {},
         }
         report_data['statusPill'] = self._report_status_label(score)
         report_data['statusSummary'] = self._report_status_summary(score, strengths, blockers)
@@ -2746,7 +2791,7 @@ class RehearsalChatPage(QWidget):
                 f'Сохраняем сильную сторону: {strengths[0]}'
             )
         return (
-            'Питч уже содержит полезный материал, но пока не собран в одну убедительную историю. '
+            'Доклад уже содержит полезный материал, но пока не собран в одну убедительную историю. '
             'Следующая итерация должна сократить лишнее и усилить структуру.'
         )
 
@@ -2800,7 +2845,7 @@ class RehearsalChatPage(QWidget):
                     'content': content,
                 })
         return {
-            'title': str(next_version.get('title') or 'Ð¡Ð»ÐµÐ´ÑƒÑŽÑ‰Ð°Ñ Ð²ÐµÑ€ÑÐ¸Ñ pitch').strip() or 'Ð¡Ð»ÐµÐ´ÑƒÑŽÑ‰Ð°Ñ Ð²ÐµÑ€ÑÐ¸Ñ pitch',
+            'title': str(next_version.get('title') or 'Следующая версия доклада').strip() or 'Следующая версия доклада',
             'fullText': str(next_version.get('fullText') or next_version.get('full_text') or '').strip(),
             'blocks': blocks,
             'note': str(next_version.get('note') or '').strip(),
@@ -2881,7 +2926,7 @@ class RehearsalChatPage(QWidget):
         path, _ = QFileDialog.getSaveFileName(
             self,
             'Сохранить PDF-отчет',
-            f'speechgym-report-{resolved_report_id}.pdf',
+            f'speechthesis-report-{resolved_report_id}.pdf',
             'PDF-файлы (*.pdf);;Все файлы (*)',
         )
         if not path:

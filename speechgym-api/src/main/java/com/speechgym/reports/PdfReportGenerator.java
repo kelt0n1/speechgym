@@ -162,6 +162,7 @@ public class PdfReportGenerator {
             renderPassport(result, analysis);
             renderNextVersion(analysis);
             renderRecommendations(result, analysis);
+            renderTerminology(analysis);
             renderVoiceAnalysis(voiceAnalysis);
             closePage();
         }
@@ -171,8 +172,8 @@ public class PdfReportGenerator {
             ensureSpace(height + 16f);
             drawPanel(MARGIN, y - height, CONTENT_WIDTH, height, SLATE_50, SLATE_200);
 
-            writeText("SpeechGym", MARGIN + 20f, y - 26f, 10f, fonts.bold(), SLATE_500);
-            writeText("Разбор текущей версии питча", MARGIN + 20f, y - 50f, 20f, fonts.bold(), SLATE_900);
+            writeText("SpeechThesis", MARGIN + 20f, y - 26f, 10f, fonts.bold(), SLATE_500);
+            writeText("Разбор научного доклада", MARGIN + 20f, y - 50f, 20f, fonts.bold(), SLATE_900);
             writeWrapped(
                 "Что исправить перед следующим выступлением",
                 MARGIN + 20f,
@@ -188,11 +189,43 @@ public class PdfReportGenerator {
             y -= height + 18f;
         }
 
+        private void renderTerminology(ReportAnalysisResponse analysis) throws IOException {
+            sectionTitle("Проверка научных терминов");
+            renderTextBlock("Основание проверки",
+                "Употребление терминов сверяется с определениями из заметок пользователя. "
+                + "Без опорного определения нужна проверка по научному источнику. Учитывайте ошибки распознавания аудио.",
+                SLATE_50, SLATE_200, SLATE_900);
+            if (analysis == null || !analysis.report().terminology().available()) {
+                renderTextBlock("Нет данных", "Проверка терминов отсутствует в этом отчёте. Запустите новый анализ записи.",
+                    SLATE_50, SLATE_200, SLATE_900);
+                return;
+            }
+            ReportAnalysisResponse.Terminology terminology = analysis.report().terminology();
+            if (terminology.items().isEmpty()) {
+                renderTextBlock("Итог", "Научные термины для проверки не выделены.", SLATE_50, SLATE_200, SLATE_900);
+            }
+            for (ReportAnalysisResponse.TermCheck item : terminology.items()) {
+                String status = switch (fallback(item.status(), "needs_review")) {
+                    case "correct" -> "Соответствует определению";
+                    case "incorrect" -> "Есть расхождение";
+                    default -> "Требует проверки";
+                };
+                List<String> details = new ArrayList<>();
+                details.add("Статус: " + status);
+                if (!blank(item.quote())) details.add("Фрагмент доклада: " + item.quote());
+                if (!blank(item.definition())) details.add("Опорное определение: " + item.definition());
+                if (!blank(item.source())) details.add("Основание: " + item.source());
+                if (!blank(item.explanation())) details.add("Комментарий: " + item.explanation());
+                if (!blank(item.suggestion())) details.add("Рекомендация: " + item.suggestion());
+                renderListCard(fallback(item.term(), "Термин"), details, SLATE_50, SLATE_200, SLATE_900);
+            }
+        }
+
         private void renderPassport(ReportGenerationResult result, ReportAnalysisResponse analysis) throws IOException {
             ReportAnalysisResponse.Meta meta = meta(analysis);
             ReportAnalysisResponse.PassportPitch passport = passport(analysis);
 
-            sectionTitle("Паспорт питча");
+            sectionTitle("Паспорт доклада");
 
             List<MetricCard> cards = List.of(
                 new MetricCard("Лимит времени", durationLabel(meta.targetDurationSec()), INDIGO_600),
@@ -505,7 +538,7 @@ public class PdfReportGenerator {
 
         private void renderFooter() throws IOException {
             line(MARGIN, 34f, MARGIN + CONTENT_WIDTH, 34f, SLATE_200, 0.6f);
-            writeText("Сформировано SpeechGym AI", MARGIN, 22f, 8.5f, fonts.regular(), SLATE_500);
+            writeText("Сформировано SpeechThesis AI", MARGIN, 22f, 8.5f, fonts.regular(), SLATE_500);
             writeText("Страница " + pageNumber, MARGIN + CONTENT_WIDTH - 60f, 22f, 8.5f, fonts.regular(), SLATE_500);
         }
 

@@ -67,6 +67,12 @@ class ReportIT extends AbstractIntegrationTest {
         String analysisJson = """
             {
               "report": {
+                "terminology": {"available":true,"summary":"Один термин требует проверки","items":[{
+                  "term":"Корреляция","quote":"Корреляция доказывает причинную связь.",
+                  "status":"needs_review","definition":"","referenceQuote":"",
+                  "source":"Опорное определение не предоставлено",
+                  "explanation":"Нужна сверка с источником.","suggestion":"Добавьте определение в заметки."
+                }]},
                 "passport_pitch": {
                   "strengths": ["Clear opening"],
                   "blockers": ["Tighter close"],
@@ -178,6 +184,9 @@ class ReportIT extends AbstractIntegrationTest {
             .andExpect(jsonPath("$.recommendationDetails[0].audienceEffect.understandsBetter").value("Понятнее"))
             .andExpect(jsonPath("$.analysisMeta.actualDuration").value("4:48"))
             .andExpect(jsonPath("$.analysisMeta.actualSpeakingRateWpm").value(155))
+            .andExpect(jsonPath("$.terminology.available").value(true))
+            .andExpect(jsonPath("$.terminology.items[0].term").value("Корреляция"))
+            .andExpect(jsonPath("$.terminology.items[0].status").value("needs_review"))
             .andExpect(jsonPath("$.analysisMeta.notesUsed").value(true));
     }
 }

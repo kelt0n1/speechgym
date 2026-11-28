@@ -19,13 +19,33 @@ public record ReportAnalysisResponse(
     public record ReportPayload(
         @JsonProperty("passport_pitch") PassportPitch passportPitch,
         @JsonProperty("next_pitch") NextPitch nextPitch,
-        Recommendations recommendations
+        Recommendations recommendations,
+        Terminology terminology
     ) {
         public ReportPayload {
             passportPitch = passportPitch == null ? new PassportPitch(null, null, null) : passportPitch;
             nextPitch = nextPitch == null ? new NextPitch(null, null, null) : nextPitch;
             recommendations = recommendations == null ? new Recommendations(null, null) : recommendations;
+            terminology = terminology == null ? new Terminology(false, null, null) : terminology;
         }
+
+        public ReportPayload(PassportPitch passportPitch, NextPitch nextPitch, Recommendations recommendations) {
+            this(passportPitch, nextPitch, recommendations, null);
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Terminology(boolean available, String summary, List<TermCheck> items) {
+        public Terminology {
+            items = items == null ? List.of() : List.copyOf(items);
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record TermCheck(
+        String term, String quote, String status, String definition, String referenceQuote,
+        String source, String explanation, String suggestion
+    ) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
