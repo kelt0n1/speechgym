@@ -19,7 +19,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN python -m pip install --upgrade pip setuptools wheel && \
+RUN python -m pip install --no-cache-dir torch==2.3.1 torchaudio==2.3.1 --index-url https://download.pytorch.org/whl/cpu && \
+    python -m pip install --no-cache-dir 'numpy<2' && \
     python -m pip install \
     --no-cache-dir \
     --timeout 300 \

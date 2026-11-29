@@ -25,6 +25,7 @@ from app.schemas import (
     Summary,
 )
 from app.errors import VoiceAnalyzerError
+from app.model_cache import download_checkpoint
 
 
 METRIC_TITLES = {
@@ -55,11 +56,12 @@ class WhisperSegment:
 
 
 class WavLmProbe:
-    def __init__(self, device: str, enabled: bool):
+    def __init__(self, device: str, enabled: bool, timeout_sec: float = 90):
         self.device = torch.device(device)
         self.enabled = enabled
         self._model = None
         self._load_error: str | None = None
+        self.timeout_sec = timeout_sec
 
     @property
     def status(self) -> dict[str, Any]:
@@ -83,10 +85,12 @@ class WavLmProbe:
             return None
         if self._model is not None:
             return self._model
-        if self._load_error is not None:
-            return None
+        self._load_error = None
         try:
-            model = torchaudio.pipelines.WAVLM_BASE.get_model().to(self.device)
+            checkpoint = Path(torch.hub.get_dir()) / 'checkpoints' / 'wavlm_base.pth'
+            download_checkpoint('https://download.pytorch.org/torchaudio/models/wavlm_base.pth',
+                                checkpoint, min(90, self.timeout_sec))
+            model = torchaudio.pipelines.WAVLM_BASE.get_model(dl_kwargs={"model_dir": str(checkpoint.parent)}).to(self.device)
             model.eval()
             self._model = model
             return self._model
@@ -99,7 +103,7 @@ class VoiceAnalyzer:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.thresholds = load_thresholds(settings.thresholds_path)
-        self.wavlm = WavLmProbe(settings.device, settings.enable_wavlm)
+        self.wavlm = WavLmProbe(settings.device, settings.enable_wavlm, settings.timeout_sec)
 
     def health(self) -> dict[str, Any]:
         return {
@@ -129,6 +133,8 @@ class VoiceAnalyzer:
         previous_used_end: float | None = None
 
         for source_segment in whisper_segments:
+            if time.perf_counter() - started_at >= self.settings.timeout_sec:
+                raise VoiceAnalyzerError("ANALYSIS_TIMEOUT", "Voice analysis deadline exceeded.")
             segment_result = self._analyze_segment(source_segment, waveform, audio_duration_sec)
             segments.append(segment_result)
             if not segment_result.used:
@@ -162,6 +168,8 @@ class VoiceAnalyzer:
         if not any(segment.used for segment in segments):
             raise VoiceAnalyzerError("NO_VALID_SEGMENTS", "No Whisper segments are suitable for voice analysis")
 
+        if time.perf_counter() - started_at >= self.settings.timeout_sec:
+            raise VoiceAnalyzerError("ANALYSIS_TIMEOUT", "Voice analysis deadline exceeded.")
         metrics = self._build_metrics(series_by_metric)
         summary = self._build_summary(metrics)
         processing_time_ms = int((time.perf_counter() - started_at) * 1000)

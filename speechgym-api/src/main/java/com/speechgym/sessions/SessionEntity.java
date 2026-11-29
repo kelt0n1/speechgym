@@ -44,7 +44,7 @@ public class SessionEntity extends AbstractAuditableEntity {
     @Column(name = "presentation_style", nullable = false, length = 100)
     private String presentationStyle;
 
-    @Column(length = 2000)
+    @Column(length = 20000)
     private String notes;
 
     @Column(name = "difficulty_level", nullable = false, length = 32)

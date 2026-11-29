@@ -4,6 +4,8 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+import main
+
 from PyQt5.QtCore import QObject, pyqtSignal, QCoreApplication, QEvent
 from PyQt5.QtWidgets import QApplication
 
@@ -44,6 +46,19 @@ class QueueWaitTests(unittest.TestCase):
 
     def queued(self):
         self.page._job_status_loaded({'status': 'QUEUED', 'currentStage': 'QUEUED', 'progress': 0})
+
+    def test_backend_failure_stops_polling_and_spinner(self):
+        from PyQt5.QtCore import QTimer
+        self.page._poll_timer = QTimer(self.page)
+        self.page._poll_timer.start(2000)
+        message = 'DeepSeek не ответил вовремя. Аудио сохранено.'
+        with patch('pages.rehearsal_chat.show_toast'):
+            self.page._job_status_loaded({'status': 'FAILED', 'progress': 65,
+                'errorCode': 'MODEL_TIMEOUT', 'errorMessage': message})
+        self.assertFalse(self.page._poll_timer.isActive())
+        self.assertFalse(self.page._spin_timer.isActive())
+        self.assertEqual(self.page._state, 'idle')
+        self.assertIsNone(self.page._proc_card)
 
     def test_queued_job_shows_actual_stage_without_analysis_spinner(self):
         self.queued()

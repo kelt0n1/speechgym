@@ -24,6 +24,7 @@ from widgets import Card, make_label, show_toast
 
 
 LANGUAGE_OPTIONS = [
+    ("Русский", "ru"),
     ("Английский", "en"),
     ("Испанский", "es"),
     ("Французский", "fr"),
@@ -32,23 +33,22 @@ LANGUAGE_OPTIONS = [
 ]
 
 AUDIENCE_OPTIONS = [
-    "Руководство / C-level",
-    "Команда / коллеги",
-    "Конференция / широкая аудитория",
-    "Инвесторы",
-    "Студенты / академическая аудитория",
+    "Государственная экзаменационная комиссия",
+    "Комиссия по профилю исследования",
+    "Междисциплинарная комиссия",
+    "Научный руководитель / предзащита",
+    "Научная конференция / семинар",
 ]
 
 STYLE_OPTIONS = [
-    "Профессиональный",
-    "Разговорный",
-    "Мотивирующий",
-    "Обучающий",
-    "Убеждающий",
+    "Научный доклад",
+    "Защита прикладного проекта",
+    "Исследовательский доклад",
+    "Научно-популярное объяснение",
 ]
 
-DEFAULT_AUDIENCE = "Общая аудитория"
-DEFAULT_STYLE = "Общий"
+DEFAULT_AUDIENCE = "Государственная экзаменационная комиссия"
+DEFAULT_STYLE = "Научный доклад"
 DEFAULT_DIFFICULTY = "INTERMEDIATE"
 DEFAULT_COACHING = "BALANCED"
 DURATION_MINUTES_MIN = 1
@@ -109,11 +109,11 @@ def duration_input_text(seconds) -> str:
 
 
 def language_code_for_label(label: str) -> str:
-    return _LANGUAGE_CODES_BY_LABEL.get(label or "", "en")
+    return _LANGUAGE_CODES_BY_LABEL.get(label or "", "ru")
 
 
 def language_label_for_code(code: str) -> str:
-    return _LANGUAGE_LABELS_BY_CODE.get((code or "").strip().lower(), "Английский")
+    return _LANGUAGE_LABELS_BY_CODE.get((code or "").strip().lower(), "Русский")
 
 
 def build_session_payload_from_form(
@@ -392,7 +392,7 @@ class SessionSettingsDialog(QDialog):
             payload = build_session_payload_from_form(
                 title=self.title_input.text(),
                 goal=(self._session_snapshot.get("goal") or ""),
-                language_label="Английский",
+                language_label="Русский",
                 audience_type=DEFAULT_AUDIENCE,
                 duration_text=self.duration_input.text(),
                 presentation_style=DEFAULT_STYLE,
@@ -403,7 +403,7 @@ class SessionSettingsDialog(QDialog):
             payload["scenario"] = (
                 (self._session_snapshot.get("scenario") or payload["scenario"] or payload["title"])[:100]
             )
-            payload["languageCode"] = (self._session_snapshot.get("languageCode") or "en").strip()
+            payload["languageCode"] = (self._session_snapshot.get("languageCode") or "ru").strip()
             payload["audienceType"] = (
                 (self._session_snapshot.get("audienceType") or DEFAULT_AUDIENCE).strip()[:100]
             )

@@ -27,6 +27,7 @@ public record ReportSummaryResponse(
     AnalysisMetaResponse analysisMeta,
     VoiceAnalysisReportResponse voiceAnalysis,
     Terminology terminology,
+    Map<String, Object> defenseAnalysis,
     Instant createdAt
 ) {
     public ReportSummaryResponse {
@@ -40,6 +41,7 @@ public record ReportSummaryResponse(
         analysisMeta = analysisMeta == null ? new AnalysisMetaResponse(null, null, null, null, null, null, null, null) : analysisMeta;
         voiceAnalysis = voiceAnalysis == null ? VoiceAnalysisReportResponse.unavailable("UNAVAILABLE", "Voice analysis unavailable.") : voiceAnalysis;
         terminology = terminology == null ? new Terminology(false, null, null) : terminology;
+        defenseAnalysis = defenseAnalysis == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(defenseAnalysis));
     }
 
     public record NextVersionResponse(

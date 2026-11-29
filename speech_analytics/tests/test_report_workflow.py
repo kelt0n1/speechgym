@@ -1,62 +1,48 @@
 import json
 import unittest
-from pathlib import Path
 from unittest.mock import patch
-
 import httpx2
 from fastapi.testclient import TestClient
-
 import app
+from defense import DefenseWorkflow
 from test_deepseek_client import completion, make_client
-
-
-FIXTURE = Path(__file__).parent / "fixtures" / "pitch_request.json"
-
+from test_defense_pipeline import outputs, TEXT
 
 class ReportWorkflowTests(unittest.TestCase):
-    def test_whisper_notes_to_complete_report_through_real_endpoint(self):
-        payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
-        transcript = payload["whisper_json"]["text"]
-        outputs = [
-            "<passport_pitch><strengths><item>Clear audience</item></strengths>"
-            "<blockers><item>Clarify pilot</item></blockers>"
-            "<next_version_changes><item>Explicit ask</item></next_version_changes>"
-            "<terminology><items></items></terminology></passport_pitch>",
-            f"<next_pitch_draft><title>Pilot pitch</title><full_text>{transcript}</full_text></next_pitch_draft>",
-            f"<next_pitch><title>Pilot pitch</title><blocks><block><label>Pitch</label>"
-            f"<text>{transcript}</text></block></blocks></next_pitch>",
-            "<recommendations><summary><item>Make pilot ask explicit</item></summary><changes><change>"
-            "<title>Ask</title><before>We seek partners</before><after>Invite five participants</after>"
-            "<why_before_weaker>Vague</why_before_weaker><why_after_better>Concrete</why_after_better>"
-            "<audience_effect><understands_better>Next step</understands_better>"
-            "<feels_more>Clarity</feels_more></audience_effect></change></changes></recommendations>",
-        ]
+    def test_plain_text_answers_are_delivered_through_the_complete_endpoint(self):
+        replies = ['Разбор доклада модели.', 'План подготовки модели.', 'Новая речь модели.']
         requests = []
+        def handler(request):
+            text = replies[len(requests)]
+            requests.append(request)
+            return httpx2.Response(200, json=completion(text))
+        provider = make_client(handler)
+        with patch.object(app, 'get_workflow', return_value=DefenseWorkflow(provider)), TestClient(app.app) as http:
+            response = http.post('/report', json={'whisper_json':{'text':TEXT}})
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()['report']
+        self.assertEqual(report['defense']['executiveSummary'], replies[0])
+        self.assertEqual(report['defense']['coaching']['rawText'], replies[1])
+        self.assertEqual(report['next_pitch']['full_text'], replies[2])
+        self.assertEqual(len(requests), 3)
 
+    def test_real_sdk_json_contract_through_three_stage_endpoint(self):
+        replies = outputs()
+        requests = []
         def handler(request):
             requests.append(json.loads(request.content))
-            self.assertLessEqual(len(requests), len(outputs))
-            return httpx2.Response(200, json=completion(outputs[len(requests) - 1]))
-
+            return httpx2.Response(200, json=completion(json.dumps(replies[len(requests)-1], ensure_ascii=False)))
         provider = make_client(handler)
-        with patch.object(app, "get_workflow", return_value=app.SpeechGymWorkflow(provider)), TestClient(app.app) as http:
-            self.assertEqual(http.get("/health").status_code, 200)
-            response = http.post("/report", json=payload)
+        with patch.object(app, "get_workflow", return_value=DefenseWorkflow(provider)), TestClient(app.app) as http:
+            response = http.post("/report", json={"whisper_json":{"duration":90,"segments":[{"start":0,"end":90,"text":TEXT}]},"target_duration_sec":120})
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()
-        self.assertEqual(len(requests), 4)
+        self.assertEqual(len(requests), 3)
         self.assertTrue(provider.sdk.is_closed())
-        self.assertEqual(result["meta"]["model"], "deepseek-flash")
-        self.assertTrue(result["meta"]["notes_used"])
-        self.assertEqual(result["meta"]["target_duration_sec"], 60)
-        self.assertEqual(result["meta"]["actual_duration_sec"], 60)
-        self.assertEqual(result["report"]["next_pitch"]["full_text"], transcript)
-        self.assertTrue(result["report"]["next_pitch"]["blocks"])
-        self.assertEqual(len(result["report"]["recommendations"]["changes"]), 1)
+        self.assertEqual(result["report"]["defense"]["schemaVersion"], "defense-v2.0")
         self.assertTrue(result["report"]["terminology"]["available"])
-        self.assertIn(payload["notes"], requests[0]["messages"][1]["content"])
-        self.assertIn("Clear audience", requests[1]["messages"][1]["content"])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertTrue(result["report"]["next_pitch"]["full_text"])
+        for request in requests:
+            self.assertEqual(request["response_format"], {"type":"json_object"})
+            self.assertIn("outputSchema", request["messages"][1]["content"])
+            self.assertIn("ВКР", request["messages"][0]["content"])

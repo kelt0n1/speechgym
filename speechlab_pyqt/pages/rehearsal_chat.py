@@ -38,8 +38,8 @@ BACKEND_STAGE_LABELS = {
     'TRANSCRIBING': 'Распознаем аудио...',
     'TRANSCRIPTION': 'Распознаем аудио...',
     'RUNNING_ASR': 'Распознаем аудио...',
-    'RUNNING_NLP': 'Анализируем текст...',
-    'RUNNING_VOICE': 'Анализируем голос...',
+    'RUNNING_NLP': 'DeepSeek анализирует содержание доклада...',
+    'RUNNING_VOICE': 'Обрабатываем доклад: DeepSeek и голосовой анализ...',
     'RUNNING_REPORT': 'Формируем отчет...',
     'ANALYZING': 'Анализируем запись...',
     'REPORTING': 'Формируем отчет...',
@@ -94,189 +94,6 @@ def localize_job_stage(stage) -> str:
     return raw_stage
 
 # ── Mock analysis data ─────────────────────────────────────────────────────────
-MOCK_REPORT = {
-    'reportTitle': 'Разбор научного доклада',
-    'reportSubtitle': 'Что исправить перед следующим выступлением',
-    'context': {
-        'timeLimit': '5 минут',
-        'currentLength': '~6:20',
-        'currentLengthTone': 'warning',
-    },
-    'statusPill': 'Нужна одна сильная итерация правок',
-    'statusSummary': (
-        'В питче уже есть сильные факты и подтвержденный спрос, но он пока не собирается в одну '
-        'убедительную историю. Главные потери возникают в начале, в блоке «почему сейчас» '
-        'и в финальном запросе.'
-    ),
-    'strengths': [
-        'В питче уже есть конкретные метрики и подтвержденный спрос, поэтому база для сильной версии уже собрана.',
-        'Продукт объясняется через понятную пользовательскую ценность, а не только через общие обещания.',
-        'У спикера чувствуется энергия и реальное знание материала.',
-        'В текущем тексте уже есть несколько сильных опорных тезисов, которые можно усилить без полного переписывания.',
-    ],
-    'blockers': [
-        'Слишком рано уходит фокус в детали продукта, поэтому инвестиционная логика теряется.',
-        'Блок актуальности проекта пока разрознен и не собирается в одно сильное «почему сейчас».',
-        'Финальный запрос звучит слишком общо и не фиксирует структуру предложения.',
-    ],
-    'nextVersionChanges': [
-        'Сократить лишние детали в начале и оставить одно сильное доказательство ценности.',
-        'Собрать блок «почему сейчас» в короткую причинно-следственную связку.',
-        'Добавить более зрелое объяснение, что делает решение труднокопируемым.',
-        'Сделать описание альтернатив взрослее и точнее.',
-        'Закрыть питч конкретным и запоминающимся запросом.',
-    ],
-    'nextVersion': {
-        'title': 'Следующая версия питча',
-        'summary': (
-            'Это собранный черновик после правок. Его можно использовать как основу '
-            'для следующей записи и дальше адаптировать под свой стиль.'
-        ),
-        'duration': '~5:10, укладывается в лимит',
-        'blocks': [
-            {
-                'id': 'intro',
-                'title': 'Вступление',
-                'content': (
-                    'Добрый день. Меня зовут Андрей, я основатель CodeKids. '
-                    'За последние два года родители и школы всерьез приняли формат '
-                    'структурированных онлайн-занятий для детей.'
-                ),
-                'changeKind': 'edited',
-                'changes': ['Собран более сильный контекст'],
-            },
-            {
-                'id': 'product',
-                'title': 'Что делает продукт',
-                'content': (
-                    'CodeKids — это онлайн-платформа, где дети от 6 до 12 лет изучают '
-                    'программирование через создание собственных игр. На первом занятии '
-                    'ребенок получает быстрый результат и может поделиться им с родителями.'
-                ),
-                'changeKind': 'edited',
-                'changes': ['Сокращены детали', 'Фокус на ценности'],
-            },
-            {
-                'id': 'why-now',
-                'title': 'Почему проект актуален сейчас',
-                'content': (
-                    'Рынок открыл окно возможностей: родители готовы платить за понятный '
-                    'онлайн-формат, школы массово докупают внешние программы, а дети уже '
-                    'привыкли учиться через экран.'
-                ),
-                'changeKind': 'combined',
-                'changes': ['Собран единый блок «почему сейчас»'],
-            },
-            {
-                'id': 'moat',
-                'title': 'Что делает решение труднокопируемым',
-                'content': (
-                    'Наша сила не только в платформе, а в пошаговой методологии обучения, '
-                    'которую команда оттачивала в пилотах со школами несколько лет.'
-                ),
-                'changeKind': 'new',
-                'changes': ['Новый блок'],
-            },
-            {
-                'id': 'alternatives',
-                'title': 'Чем это отличается от альтернатив',
-                'content': (
-                    'Scratch перегружен для новичков, YouTube хаотичен, а Code.org не дает '
-                    'ощущения собственного результата. Мы даем структуру, быстрый результат '
-                    'и понятный путь для родителя и ребенка.'
-                ),
-                'changeKind': 'edited',
-                'changes': ['Уточнено позиционирование'],
-            },
-            {
-                'id': 'ask',
-                'title': 'Что предлагаем инвестору',
-                'content': (
-                    'Мы привлекаем $500K на 18 месяцев для масштабирования в 200 школ и '
-                    'запуска B2C-модели. Предлагаем 12% доли и готовы обсуждать детали.'
-                ),
-                'changeKind': 'edited',
-                'changes': ['Конкретизирован финальный запрос'],
-            },
-        ],
-        'note': (
-            'Это рабочая версия на основе текущего питча. Ее задача — ускорить следующую '
-            'выступление, а не навязать чужую лексику слово в слово.'
-        ),
-    },
-    'recommendationsSummary': [
-        'Убрать лишнюю демонстрацию продукта из первых минут.',
-        'Собрать блок «почему сейчас» в одну убедительную конструкцию.',
-        'Добавить блок про труднокопируемость решения.',
-        'Переписать запрос к инвестору в форму конкретного предложения.',
-    ],
-    'recommendations': [
-        {
-            'id': 'rec-1',
-            'section': 'Начало',
-            'before': (
-                'Мы довольно долго показываем механику продукта и уходим в детали, '
-                'прежде чем слушатель понимает главную ценность.'
-            ),
-            'after': (
-                'На первом занятии ребенок собирает простую игру и сразу может '
-                'поделиться результатом. Это быстро доказывает ценность и удерживает внимание.'
-            ),
-            'whyOldWasWeaker': (
-                'Старое начало тратит кредит внимания на детали интерфейса вместо того, '
-                'чтобы быстро зафиксировать сильное доказательство ценности.'
-            ),
-            'whyNewIsBetter': (
-                'Новая версия быстрее доводит слушателя до сути продукта и оставляет пространство '
-                'для последующей бизнес-логики.'
-            ),
-            'whatAudienceUnderstands': 'Какую конкретную ценность продукт дает уже в первую минуту объяснения.',
-            'whatAudienceFeels': 'Что спикер контролирует структуру и не теряет нить питча.',
-        },
-        {
-            'id': 'rec-2',
-            'section': 'Почему сейчас',
-            'before': (
-                'Аргументы про рынок и спрос звучат как отдельные наблюдения, а не как единое '
-                'окно возможностей.'
-            ),
-            'after': (
-                'Родители готовы к формату, школы массово закупают внешние решения, а дети '
-                'уже привыкли учиться через экран — значит окно возможностей открыто именно сейчас.'
-            ),
-            'whyOldWasWeaker': (
-                'Разрозненные факты не создают ощущение срочности и не усиливают инвестиционную '
-                'часть истории.'
-            ),
-            'whyNewIsBetter': (
-                'Единый блок «почему сейчас» дает причинно-следственную связку и делает рынок более осязаемым.'
-            ),
-            'whatAudienceUnderstands': 'Почему проект актуален именно в этот момент, а не вообще когда-нибудь.',
-            'whatAudienceFeels': 'Что это реальное окно возможностей, а не набор красивых тезисов.',
-        },
-        {
-            'id': 'rec-3',
-            'section': 'Финальный запрос к инвестору',
-            'before': 'Мы ищем инвестиции для роста и хотим обсудить сотрудничество.',
-            'after': (
-                'Мы привлекаем $500K на 18 месяцев, чтобы масштабироваться в 200 школ и '
-                'запустить B2C-направление. Предлагаем 12% доли.'
-            ),
-            'whyOldWasWeaker': (
-                'Размытый запрос не фиксирует предмет разговора и не создает ощущение готовой сделки.'
-            ),
-            'whyNewIsBetter': (
-                'Конкретный запрос помогает слушателю быстро понять параметры предложения и серьезнее '
-                'отнестись к финалу.'
-            ),
-            'whatAudienceUnderstands': 'Что именно предлагается и на каких базовых условиях.',
-            'whatAudienceFeels': 'Что команда пришла не просто рассказать историю, а закрыть следующий шаг.',
-        },
-    ],
-}
-
-
-# ── Helper widgets ─────────────────────────────────────────────────────────────
 class MetricCard(QFrame):
     _uid = 0
 
@@ -696,13 +513,61 @@ class VoiceMetricChart(QWidget):
         return f'{value:.1f}'
 
 
+class DefenseParagraph(QLabel):
+    """A selectable paragraph that never compresses below its wrapped text."""
+    def __init__(self, text, parent=None):
+        super().__init__(str(text), parent)
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.PlainText)
+        self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        height = self.heightForWidth(max(1, self.width()))
+        if height > 0 and (height != self.minimumHeight() or height != self.maximumHeight()):
+            self.setFixedHeight(height)
+
+
+class DefenseCard(QFrame):
+    _counter = 0
+
+    def __init__(self, palette):
+        super().__init__()
+        DefenseCard._counter += 1
+        name = f'DefenseCard{DefenseCard._counter}'
+        self.setObjectName(name)
+        self.setStyleSheet(f"QFrame#{name} {{ background:{palette['bg']}; border:1px solid {palette['border']}; border-radius:16px; }}")
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        layout = self.layout()
+        if layout is None:
+            return
+        margins = layout.contentsMargins()
+        width = max(20, self.contentsRect().width() - margins.left() - margins.right())
+        total = margins.top() + margins.bottom() + max(0, layout.count() - 1) * layout.spacing()
+        for index in range(layout.count()):
+            label = layout.itemAt(index).widget()
+            if isinstance(label, QLabel):
+                height = max(1, label.heightForWidth(width))
+                label.setFixedHeight(height)
+                total += height
+        if total != self.minimumHeight() or total != self.maximumHeight():
+            self.setFixedHeight(total)
+
+
 class PitchReportWidget(QFrame):
     _uid = 0
     TABS = (
-        ('passport', 'Паспорт доклада'),
+        ('passport', 'Разбор защиты'),
+        ('structure', 'Структура и доказательства'),
+        ('delivery', 'Темп и ясность речи'),
         ('newVersion', 'Следующая версия'),
         ('recommendations', 'Рекомендации'),
         ('terminology', 'Научные термины'),
+        ('preparation', 'Вопросы и репетиция'),
         ('voiceAnalysis', 'Голосовой анализ'),
     )
 
@@ -729,6 +594,8 @@ class PitchReportWidget(QFrame):
         root.setSpacing(0)
 
         header = QFrame()
+        self._report_header = header
+        header.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         header_name = f'{object_name}Header'
         header.setObjectName(header_name)
         header.setStyleSheet(f"""
@@ -821,12 +688,14 @@ class PitchReportWidget(QFrame):
         self._recommendations_page, self._recommendations_layout = self._build_page()
         self._voice_analysis_page, self._voice_analysis_layout = self._build_page()
         self._terminology_page, self._terminology_layout = self._build_page()
+        self._defense_pages = {key: self._build_page() for key in ('structure', 'delivery', 'preparation')}
         self._tab_pages = {
             'passport': self._passport_page,
             'newVersion': self._new_version_page,
             'recommendations': self._recommendations_page,
             'voiceAnalysis': self._voice_analysis_page,
             'terminology': self._terminology_page,
+            **{key: pair[0] for key, pair in self._defense_pages.items()},
         }
         self._active_page = None
 
@@ -835,11 +704,15 @@ class PitchReportWidget(QFrame):
         self._populate_recommendations_page()
         self._populate_voice_analysis_page()
         self._populate_terminology_page()
+        for key, (_, layout) in self._defense_pages.items():
+            self._populate_defense_page(key, layout)
         self._refresh_tab_buttons()
         self._set_active_tab('passport')
         QTimer.singleShot(0, self._sync_active_tab_height)
 
         footer = QFrame()
+        self._report_footer = footer
+        footer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         footer_name = f'{object_name}Footer'
         footer.setObjectName(footer_name)
         footer.setStyleSheet(f"""
@@ -907,6 +780,28 @@ class PitchReportWidget(QFrame):
         if current_widget is None:
             return
         layout = current_widget.layout()
+        if self._data.get('defenseAnalysis') and layout is not None and hasattr(self, '_report_footer'):
+            width = max(100, self.contentsRect().width())
+            margins = layout.contentsMargins()
+            for card in current_widget.findChildren(DefenseCard):
+                card.resize(max(100, width - margins.left() - margins.right()), card.height())
+            layout.activate()
+            height = layout.totalHeightForWidth(width)
+            if height < 0:
+                height = layout.sizeHint().height()
+            current_widget.setFixedHeight(height)
+            self.content_host.setFixedHeight(height)
+            total = height
+            for part in (self._report_header, self._report_footer):
+                part_layout = part.layout()
+                part_height = part_layout.totalHeightForWidth(width)
+                if part_height < 0:
+                    part_height = part_layout.sizeHint().height()
+                part.setFixedHeight(part_height)
+                total += part_height
+            self.setFixedHeight(total + 2)
+            self.updateGeometry()
+            return
         if layout is not None:
             layout.activate()
         if self._active_tab == 'recommendations':
@@ -960,7 +855,7 @@ class PitchReportWidget(QFrame):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        columns = 3 if self.width() < 900 else len(self.TABS)
+        columns = 3 if self.width() < 1100 else 4
         for index, button in enumerate(self._tab_buttons.values()):
             self._tabs_layout.addWidget(button, index // columns, index % columns)
         QTimer.singleShot(0, self._sync_active_tab_height)
@@ -1107,17 +1002,20 @@ class PitchReportWidget(QFrame):
 
     def _populate_passport_page(self):
         self._clear_layout(self._passport_layout)
+        if self._data.get('defenseAnalysis'):
+            self._populate_defense_page('overview', self._passport_layout)
+            return
         context = self._data.get('context') or {}
 
         cards_row = QHBoxLayout()
         cards_row.setSpacing(12)
 
 
-        cards_row.addWidget(self._make_context_card('Лимит времени', context.get('timeLimit') or '5 минут'))
+        cards_row.addWidget(self._make_context_card('Лимит времени', context.get('timeLimit') or 'Не указан'))
         cards_row.addWidget(
             self._make_context_card(
                 'Текущая длина',
-                context.get('currentLength') or '~6:20',
+                context.get('currentLength') or 'Нет данных',
                 tone=context.get('currentLengthTone') or 'warning',
             ),
             0,
@@ -1152,6 +1050,9 @@ class PitchReportWidget(QFrame):
             )
 
     def _populate_new_version_page(self):
+        if self._data.get('defenseAnalysis'):
+            self._populate_defense_page('rewrite', self._new_version_layout)
+            return
         self._clear_layout(self._new_version_layout)
         next_version = self._data.get('nextVersion') or {}
         blocks = list(next_version.get('blocks') or [])
@@ -1204,6 +1105,9 @@ class PitchReportWidget(QFrame):
         self._new_version_layout.addWidget(note_card)
 
     def _populate_recommendations_page(self):
+        if self._data.get('defenseAnalysis'):
+            self._populate_defense_page('edits', self._recommendations_layout)
+            return
         self._clear_layout(self._recommendations_layout)
         self._equal_height_pairs = []
 
@@ -1280,6 +1184,114 @@ class PitchReportWidget(QFrame):
 
 
 
+    @staticmethod
+    def _evidence_lines(items):
+        lines = []
+        for item in items or []:
+            start = item.get('startSec')
+            stamp = f"{int(start)//60}:{int(start)%60:02d}" if start is not None else 'Без тайминга'
+            lines.append(f"{stamp} · «{item.get('quote', '')}»")
+        return lines
+
+    def _defense_card(self, layout, title, lines, tone='neutral'):
+        values = [str(line) for line in lines if line is not None and str(line).strip()]
+        if values:
+            palette = self._tone_palette(tone)
+            card = DefenseCard(palette)
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(20, 20, 20, 20)
+            card_layout.setSpacing(12)
+            heading = DefenseParagraph(title)
+            heading.setStyleSheet(f"font-size:18px; font-weight:700; color:{C['slate_900']}; background:transparent; border:none;")
+            card_layout.addWidget(heading)
+            for text in values:
+                label = DefenseParagraph(text)
+                label.setStyleSheet(f"font-size:14px; color:{C['slate_700']}; background:transparent; border:none;")
+                card_layout.addWidget(label)
+            layout.addWidget(card)
+
+    def _defense_action(self, layout, action):
+        priority = {'critical': 'Сначала', 'high': 'Важно', 'medium': 'Следующий шаг'}.get(action.get('priority'), '')
+        self._defense_card(layout, f"{priority} · {action.get('title', '')}", [
+            *self._evidence_lines(action.get('evidence')), action.get('problem'),
+            'Почему это важно: ' + str(action.get('whyItMatters') or ''),
+            'Что изменить: ' + str(action.get('action') or ''),
+            'Проверка результата: ' + str(action.get('successCriterion') or ''),
+        ], 'warning' if action.get('priority') == 'critical' else 'neutral')
+
+    def _populate_defense_page(self, key, layout):
+        data = self._data.get('defenseAnalysis') or {}
+        if not data:
+            layout.addWidget(make_label('Это отчёт предыдущей версии. Для подробного разбора защиты запустите новый анализ записи.', size=14, wrap=True))
+            return
+        if key == 'overview':
+            self._defense_card(layout, 'Как комиссия услышит этот доклад', [data.get('executiveSummary')], 'info')
+            self._defense_card(layout, 'Исследовательская линия', [data.get('researchStory')])
+            self._defense_card(layout, 'Готовность к следующей репетиции', [data.get('readinessSummary'), data.get('scoreNote')])
+            for action in data.get('priorityActions') or []:
+                self._defense_action(layout, action)
+            self._defense_card(layout, 'Что нужно дополнить', data.get('missingInformation'))
+            proof = data.get('provenance') or {}
+            calls = proof.get('calls') or []
+            self._defense_card(layout, 'Сведения об анализе', [
+                f"DeepSeek · {proof.get('configuredModel', '')} · {proof.get('pipelineVersion', '')}",
+                f"Этапов модели: {len(calls)} · Токенов: {proof.get('totalTokens', 0)} · Время: {proof.get('elapsedSec', '?')} с",
+                *data.get('limitations', []),
+            ])
+        elif key == 'structure':
+            for criterion in data.get('criteria') or []:
+                self._defense_card(layout, f"{criterion.get('title')} · {criterion.get('score')}/4", [
+                    criterion.get('reasoning'), *self._evidence_lines(criterion.get('evidence')),
+                    'Следующая правка: ' + str(criterion.get('nextStep') or ''),
+                ])
+            labels = {'present': 'Есть в записи', 'unclear': 'Нужно прояснить', 'missing': 'Не раскрыто в записи'}
+            for part in data.get('structure') or []:
+                self._defense_card(layout, part.get('title'), [labels.get(part.get('status')),
+                    part.get('diagnosis'), *self._evidence_lines(part.get('evidence')), part.get('improvement')])
+            for source in data.get('sources') or []:
+                self._defense_card(layout, source.get('title'), [source.get('principle'), source.get('url')])
+        elif key == 'delivery':
+            metrics = data.get('delivery') or {}
+            wpm = metrics.get('overallWpm')
+            duration = metrics.get('durationSec')
+            duration_text = f'{float(duration):.1f} с' if duration is not None else 'не измерена'
+            self._defense_card(layout, 'Измерения по записи', [
+                f"Распознано слов: {metrics.get('wordCount')} · Длительность: {duration_text}",
+                f"Средний темп: {wpm} слов/мин" if wpm is not None else 'Темп не измерен: нет достоверных таймингов.',
+                f"Регламент: {metrics.get('targetDurationSec')} с · Превышение: {metrics.get('overrunSec')} с",
+                metrics.get('measurementNote'), metrics.get('paceGuidance')], 'info')
+            for action in data.get('deliveryAdvice') or []:
+                self._defense_action(layout, action)
+            for window in metrics.get('windows') or []:
+                self._defense_card(layout, f"{float(window.get('startSec', 0)):.0f}–{float(window.get('endSec', 0)):.1f} с · {window.get('wpm')} слов/мин", [window.get('excerpt')])
+            for action in (data.get('coaching') or {}).get('pausePlan') or []:
+                self._defense_action(layout, action)
+            for sentence in metrics.get('longSentences') or []:
+                self._defense_card(layout, f"Длинная фраза · {sentence.get('wordCount')} слов", [sentence.get('text'), 'Проверьте на слух: нужны ли две фразы или смысловая пауза?'])
+        elif key == 'preparation':
+            coaching = data.get('coaching') or {}
+            self._defense_card(layout, 'Подготовка к защите', [coaching.get('rawText')])
+            for index, question in enumerate(coaching.get('questions') or [], 1):
+                self._defense_card(layout, f"Вопрос {index}: {question.get('question')}", [
+                    'Зачем спрашивают: ' + str(question.get('whyAsked') or ''),
+                    'Как построить ответ: ' + str(question.get('answerStrategy') or ''),
+                    'Подготовить: ' + str(question.get('needsPreparation') or '')])
+            for exercise in coaching.get('rehearsalPlan') or []:
+                self._defense_card(layout, f"{exercise.get('title')} · {exercise.get('minutes')} мин", [exercise.get('instruction'), 'Готово, если: ' + str(exercise.get('successCriterion') or '')], 'info')
+            self._defense_card(layout, 'Вариант вступления', [coaching.get('opening')])
+            self._defense_card(layout, 'Вариант завершения', [coaching.get('closing')])
+        elif key == 'edits':
+            for action in (data.get('rewrite') or {}).get('changes') or []:
+                self._defense_action(layout, action)
+        elif key == 'rewrite':
+            rewrite = data.get('rewrite') or {}
+            self._defense_card(layout, 'План следующего прогона', [
+                f"Объём: {rewrite.get('wordCount')} слов · Прогноз времени: {rewrite.get('estimatedDurationSec')} с",
+                rewrite.get('timingNote')], 'info')
+            for block in rewrite.get('blocks') or []:
+                self._defense_card(layout, block.get('label'), [block.get('text'), 'При репетиции: ' + str(block.get('deliveryNote') or '')])
+            self._defense_card(layout, 'Каких фактов не хватило для полной версии', rewrite.get('missingFacts'), 'warning')
+
     def _populate_terminology_page(self):
         layout = self._terminology_layout
         data = self._data.get('terminology') or {}
@@ -1303,7 +1315,7 @@ class PitchReportWidget(QFrame):
         for item in items:
             status = labels.get(item.get('status'), 'Требует проверки')
             details = [f"Статус: {status}"]
-            for key, label in (('quote', 'Фрагмент доклада'), ('definition', 'Опорное определение'),
+            for key, label in (('quote', 'Фрагмент доклада'), ('definition', 'Определение / рабочее пояснение'),
                                ('source', 'Основание'),
                                ('explanation', 'Комментарий'), ('suggestion', 'Рекомендация')):
                 if item.get(key):
@@ -1329,6 +1341,10 @@ class PitchReportWidget(QFrame):
         self._voice_analysis_layout.addWidget(
             self._make_banner(f'Оценка голоса: {score}/100', comment, tone='info')
         )
+        self._voice_analysis_layout.addWidget(self._make_section_card('Как читать голосовые метрики', [
+            'Это приблизительные акустические индикаторы. Оценка уверенности не подтверждает психологическое состояние или готовность к защите.',
+            'Темп в голосовых фрагментах может отличаться от среднего темпа всей записи с паузами. Средний темп и регламент приведены во вкладке «Темп и ясность».'
+        ]))
 
         strengths = [str(item).strip() for item in (voice.get('mainStrengths') or []) if str(item).strip()]
         risks = [str(item).strip() for item in (voice.get('mainRisks') or []) if str(item).strip()]
@@ -2580,6 +2596,10 @@ class RehearsalChatPage(QWidget):
             )
 
     def _report_loaded(self, report: dict):
+        if not report or not (report.get('defenseAnalysis') or report.get('strengths')
+                              or (report.get('nextVersion') or {}).get('fullText')):
+            self._pipeline_failed('Сервер вернул пустой отчёт. Обновите сервис текстового анализа и повторите обработку записи.')
+            return
         self._report_id = str(report.get('reportId') or self._report_id or '')
         self._complete_analysis(self._map_report(report), report_id=self._report_id)
 
@@ -2641,50 +2661,8 @@ class RehearsalChatPage(QWidget):
 
     # ── Existing rehearsal ─────────────────────────────────────────
     def _load_existing(self, rehearsal: dict):
-        report_data = self._build_report_payload(
-            score=self._score(rehearsal.get('score', 87)),
-            current_length=str(rehearsal.get('duration') or '').strip(),
-        )
-
-        user_row = QHBoxLayout()
-        user_row.addStretch()
-        user_row.addWidget(
-            ChatBubbleUser(
-                f"Загружено: {rehearsal.get('title', 'выступление')}.mp3 "
-                f"({rehearsal.get('duration', '')})"
-            )
-        )
-        user_w = QWidget()
-        user_w.setStyleSheet('background: transparent;')
-        user_w.setLayout(user_row)
-        self.inner_lay.addWidget(user_w)
-
-        ai_row = QHBoxLayout()
-        ai_icon = QLabel('✦')
-        ai_icon.setFixedSize(32, 32)
-        ai_icon.setAlignment(Qt.AlignCenter)
-        ai_icon.setStyleSheet(f"""
-            background: {C['indigo_100']};
-            border-radius: 8px;
-            font-size: 15px;
-            color: {C['indigo_600']};
-            border: none;
-        """)
-        ai_row.addWidget(ai_icon, 0, Qt.AlignTop)
-        ai_row.addWidget(ChatBubbleAI(
-            "Готово! Я проанализировал ваше выступление. Ниже подробный отчет с обратной связью."
-        ))
-        ai_row.addStretch()
-        ai_w = QWidget()
-        ai_w.setStyleSheet('background: transparent;')
-        ai_w.setLayout(ai_row)
-        self.inner_lay.addWidget(ai_w)
-
-        report = PitchReportWidget(report_data, self._on_download_pdf)
-        self.inner_lay.addWidget(report, 0, Qt.AlignTop)
-        self.inner_lay.addStretch()
-        self._set_state('success')
-        self._apply_open_scroll_position()
+        self._show_empty_state()
+        self._add_ai_message('Для этого выступления ещё нет доступного отчёта. Загрузите запись для настоящего анализа.')
 
     # ── Helpers ────────────────────────────────────────────────────
     @staticmethod
@@ -2710,6 +2688,7 @@ class RehearsalChatPage(QWidget):
             analysis_meta=analysis_meta,
             voice_analysis=report.get('voiceAnalysis') or {},
             terminology=report.get('terminology') or {},
+            defense_analysis=report.get('defenseAnalysis') or {},
         )
 
     def _build_report_payload(
@@ -2727,6 +2706,7 @@ class RehearsalChatPage(QWidget):
         analysis_meta: dict | None = None,
         voice_analysis: dict | None = None,
         terminology: dict | None = None,
+        defense_analysis: dict | None = None,
     ) -> dict:
         strengths = [str(item).strip() for item in (strengths or []) if str(item).strip()]
         blockers = [str(item).strip() for item in (blockers or []) if str(item).strip()]
@@ -2746,6 +2726,7 @@ class RehearsalChatPage(QWidget):
             'recommendations': self._map_recommendation_details(recommendation_details),
             'voiceAnalysis': voice_analysis or {},
             'terminology': terminology or {},
+            'defenseAnalysis': defense_analysis or {},
         }
         report_data['statusPill'] = self._report_status_label(score)
         report_data['statusSummary'] = self._report_status_summary(score, strengths, blockers)
@@ -2808,6 +2789,11 @@ class RehearsalChatPage(QWidget):
         analysis_meta = report.get('analysisMeta') or {}
         actual_duration = str(analysis_meta.get('actualDuration') or '').strip()
         if actual_duration:
+            try:
+                seconds = round(float(actual_duration))
+                return f'~{seconds // 60}:{seconds % 60:02d}'
+            except ValueError:
+                pass
             return f'~{actual_duration}'
         return ''
 
@@ -2827,7 +2813,7 @@ class RehearsalChatPage(QWidget):
                 'whatAudienceUnderstands': 'Главную мысль быстрее, с меньшим количеством лишних допущений.',
                 'whatAudienceFeels': 'Больше уверенности в спикере и в логике самого питча.',
             })
-        return cards or deepcopy(MOCK_REPORT['recommendations'])
+        return cards
 
     @staticmethod
     def _map_next_version(next_version: dict | None) -> dict:

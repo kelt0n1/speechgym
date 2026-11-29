@@ -30,6 +30,7 @@ import com.speechgym.artifacts.ArtifactService;
 import com.speechgym.artifacts.ArtifactType;
 import com.speechgym.reports.PdfReportGenerator;
 import com.speechgym.reports.ReportAnalysisResponse;
+import com.speechgym.reports.ReportGenerationException;
 import com.speechgym.reports.ReportEntity;
 import com.speechgym.reports.ReportGenerationResult;
 import com.speechgym.reports.ReportRepository;
@@ -50,7 +51,7 @@ public class JobWorker {
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
     private static final Pattern WORD_PATTERN = Pattern.compile("[\\p{L}\\p{N}]+(?:[-'][\\p{L}\\p{N}]+)?");
-    private static final String DEFAULT_PITCH_TYPE = "investor_pitch";
+    private static final String DEFAULT_PITCH_TYPE = "thesis_defense";
     private static final Set<String> SINGLE_WORD_FILLERS = Set.of(
         "э",
         "ээ",
@@ -123,7 +124,7 @@ public class JobWorker {
             runAsrStage(message);
         }
         catch (Exception exception) {
-            jobService.markFailed(message.jobId(), "WORKER_ERROR", exception.getMessage());
+            failJob(message.jobId(), exception);
         }
     }
 
@@ -133,7 +134,20 @@ public class JobWorker {
             runPostAsrStages(message);
         }
         catch (Exception exception) {
-            jobService.markFailed(message.jobId(), "WORKER_ERROR", exception.getMessage());
+            failJob(message.jobId(), exception);
+        }
+    }
+
+    private void failJob(UUID jobId, Exception exception) {
+        Throwable failure = exception;
+        while (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) {
+            failure = failure.getCause();
+        }
+        if (failure instanceof ReportGenerationException reportFailure) {
+            jobService.markFailed(jobId, reportFailure.errorCode(), reportFailure.getMessage());
+        }
+        else {
+            jobService.markFailed(jobId, "WORKER_ERROR", failure.getMessage() == null ? "Analysis failed." : failure.getMessage());
         }
     }
 
@@ -195,10 +209,16 @@ public class JobWorker {
             analysisExecutor
         );
 
-        // A late sibling must not overwrite FAILED with a running-stage status.
-        CompletableFuture.allOf(nlpFuture, voiceFuture).join();
+        // NLP is required: report its failure immediately, even if voice is still
+        // downloading a model. Only this thread updates completion statuses.
         ReportAnalysisResponse analysis = nlpFuture.join();
+        jobService.markStageCompleted(job.getId(), JobStatus.RUNNING_NLP, 60,
+            "NLP stage completed.", buildNlpStageMetadata(analysis));
         VoiceStageResult voiceStage = voiceFuture.join();
+        jobService.markStageCompleted(job.getId(), JobStatus.RUNNING_VOICE, 85,
+            voiceStage.analysis().isAvailable() ? "Voice stage completed." : "Voice stage completed with warning.",
+            Map.of("segmentsUsed", voiceSegmentsUsed(voiceStage.analysis()),
+                "status", voiceStage.analysis().isAvailable() ? "OK" : "FAILED"));
 
         job = jobService.markStage(message.jobId(), JobStatus.RUNNING_REPORT, 92, "Report stage started.");
         VoiceMetrics voiceMetrics = buildVoiceMetrics(transcription, analysis, voiceStage.analysis());
@@ -237,13 +257,6 @@ public class JobWorker {
             "pitchType", pitchType,
             "targetDurationSec", targetDurationSec
         ));
-        jobService.markStageCompleted(
-            job.getId(),
-            JobStatus.RUNNING_NLP,
-            60,
-            "NLP stage completed.",
-            buildNlpStageMetadata(analysis)
-        );
         return analysis;
     }
 
@@ -281,10 +294,6 @@ public class JobWorker {
                 "segmentsUsed", voiceSegmentsUsed(voiceAnalysis),
                 "status", voiceAnalysis.isAvailable() ? "OK" : "FAILED"
             ));
-            jobService.markStageCompleted(job.getId(), JobStatus.RUNNING_VOICE, 85, "Voice stage completed.", Map.of(
-                "segmentsUsed", voiceSegmentsUsed(voiceAnalysis),
-                "status", voiceAnalysis.isAvailable() ? "OK" : "FAILED"
-            ));
             return new VoiceStageResult(voiceAnalysis);
         }
         catch (Exception exception) {
@@ -299,10 +308,6 @@ public class JobWorker {
                 "source", "speechgym-voice-analyzer",
                 "model", "WavLM",
                 "segmentsUsed", 0,
-                "status", "FAILED",
-                "errorCode", "VOICE_ANALYSIS_FAILED"
-            ));
-            jobService.markStageCompleted(job.getId(), JobStatus.RUNNING_VOICE, 85, "Voice stage completed with warning.", Map.of(
                 "status", "FAILED",
                 "errorCode", "VOICE_ANALYSIS_FAILED"
             ));
@@ -376,14 +381,8 @@ public class JobWorker {
         int wordCount = tokens.size();
         int fillerWordsCount = countFillerWords(tokens);
         int paceWpm = calculatePaceWpm(wordCount, estimateDurationSec(transcription));
-        int strengthBoost = Math.min(12, analysis.report().passportPitch().strengths().size() * 4);
-        int blockerPenalty = Math.min(18, analysis.report().passportPitch().blockers().size() * 5);
-        int fillerPenalty = Math.min(16, fillerWordsCount * 2);
-        int pacePenalty = pacePenalty(paceWpm);
-
-        int clarity = clamp(86 + strengthBoost - blockerPenalty - fillerPenalty - pacePenalty, 45, 98);
-        int confidence = clamp(82 + strengthBoost - blockerPenalty - Math.min(12, fillerWordsCount) - (pacePenalty / 2), 45, 96);
-        return new VoiceMetrics(paceWpm, fillerWordsCount, clarity, confidence);
+        // Missing acoustics are unknown; never manufacture confidence from list lengths.
+        return new VoiceMetrics(paceWpm, fillerWordsCount, 0, 0);
     }
 
     private VoiceMetrics buildVoiceMetrics(
@@ -397,9 +396,9 @@ public class JobWorker {
         }
         Integer clarity = metricScore(voiceAnalysis, "clarity");
         Integer confidence = metricScore(voiceAnalysis, "confidence");
-        Integer paceWpm = paceMetric(voiceAnalysis);
+        // Whole-recording pace includes pauses; averaging voiced segments does not.
         return new VoiceMetrics(
-            paceWpm == null ? fallback.paceWpm() : paceWpm,
+            fallback.paceWpm(),
             fallback.fillerWordsCount(),
             clarity == null ? fallback.clarity() : clarity,
             confidence == null ? fallback.confidence() : confidence
@@ -412,14 +411,6 @@ public class JobWorker {
             return null;
         }
         return clamp((int) Math.round(mean * 100.0d), 0, 100);
-    }
-
-    private Integer paceMetric(VoiceAnalysisResponse voiceAnalysis) {
-        Double mean = metricMean(voiceAnalysis, "pace");
-        if (mean == null || mean <= 0.0d) {
-            return null;
-        }
-        return Math.max(0, (int) Math.round(mean));
     }
 
     private Double metricMean(VoiceAnalysisResponse voiceAnalysis, String metricId) {
@@ -447,29 +438,13 @@ public class JobWorker {
             recommendationTitles
         );
 
-        int structureScore = clamp(
-            70
-                + Math.min(16, nextPitch.blocks().size() * 2)
-                + Math.min(8, recommendations.changes().size())
-                + Math.min(6, strengths.size() * 2)
-                - Math.min(12, improvements.size() * 4),
-            45,
-            97
-        );
-        int overallScore = clamp(
-            (int) Math.round(
-                (voiceMetrics.clarity() * 0.35)
-                    + (voiceMetrics.confidence() * 0.25)
-                    + (structureScore * 0.40)
-            ),
-            45,
-            97
-        );
-        String emotionalTone = resolveEmotionalTone(voiceMetrics.confidence());
+        int structureScore = defenseScore(analysis, "structure");
+        int overallScore = defenseScore(analysis, "overall");
+        String emotionalTone = voiceMetrics.confidence() > 0 ? resolveEmotionalTone(voiceMetrics.confidence()) : "not_measured";
 
         return new ReportGenerationResult(
             overallScore,
-            voiceMetrics.clarity(),
+            defenseScore(analysis, "spoken_clarity"),
             voiceMetrics.paceWpm(),
             voiceMetrics.fillerWordsCount(),
             voiceMetrics.confidence(),
@@ -479,6 +454,14 @@ public class JobWorker {
             improvements,
             mergedRecommendations
         );
+    }
+
+    private int defenseScore(ReportAnalysisResponse analysis, String key) {
+        Object scores = analysis.report().defense().get("scores");
+        if (scores instanceof Map<?, ?> map && map.get(key) instanceof Number value) {
+            return clamp(value.intValue(), 0, 100);
+        }
+        return 0;
     }
 
     private String voiceModelName(VoiceAnalysisResponse voiceAnalysis) {
@@ -519,24 +502,22 @@ public class JobWorker {
     private int resolveTargetDurationSec(JobEntity job, SessionEntity session, AsrTranscription transcription) {
         Integer optionValue = readIntOption(job, "targetDurationSec", "target_duration_sec");
         if (optionValue != null) {
-            return clamp(optionValue, 30, 1800);
+            return clamp(optionValue, 30, 7200);
         }
         if (session != null && session.getDurationTargetSeconds() > 0) {
-            return clamp(session.getDurationTargetSeconds(), 30, 1800);
+            return clamp(session.getDurationTargetSeconds(), 30, 7200);
         }
         int derivedDuration = (int) Math.round(Math.max(estimateDurationSec(transcription), 30.0d));
-        return clamp(derivedDuration, 30, 1800);
+        return clamp(derivedDuration, 30, 7200);
     }
 
     private String resolveAnalysisNotes(JobEntity job, SessionEntity session) {
-        String optionValue = readStringOption(job, "notes", "userNotes", "user_notes", "sessionNotes", "session_notes");
-        if (optionValue != null && !optionValue.isBlank()) {
-            return optionValue.trim();
-        }
-        if (session != null && session.getNotes() != null) {
-            return session.getNotes().trim();
-        }
-        return "";
+        String notes = readStringOption(job, "notes", "userNotes", "user_notes", "sessionNotes", "session_notes");
+        if (notes == null || notes.isBlank()) notes = session == null || session.getNotes() == null ? "" : session.getNotes().trim();
+        if (session == null) return notes;
+        return notes + "\n\nКонтекст выступления: " + session.getTitle()
+            + ". Цель: " + (session.getGoal() == null ? "защита ВКР" : session.getGoal())
+            + ". Аудитория: " + session.getAudienceType() + ". Формат: " + session.getScenario();
     }
 
     private String readStringOption(JobEntity job, String... keys) {
@@ -632,14 +613,7 @@ public class JobWorker {
         if (minStart == Double.MAX_VALUE || maxEnd <= minStart) {
             return 0.0d;
         }
-        return maxEnd - minStart;
-    }
-
-    private int pacePenalty(int paceWpm) {
-        if (paceWpm <= 0) {
-            return 12;
-        }
-        return Math.min(14, Math.abs(paceWpm - 145) / 4);
+        return maxEnd;
     }
 
     private List<String> mergeOrderedUnique(List<String>... lists) {

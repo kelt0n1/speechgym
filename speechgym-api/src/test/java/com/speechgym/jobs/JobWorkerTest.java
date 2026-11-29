@@ -1,12 +1,10 @@
 package com.speechgym.jobs;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
@@ -20,7 +18,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,6 +35,7 @@ import com.speechgym.artifacts.ArtifactService;
 import com.speechgym.artifacts.ArtifactType;
 import com.speechgym.reports.PdfReportGenerator;
 import com.speechgym.reports.ReportAnalysisResponse;
+import com.speechgym.reports.ReportEntity;
 import com.speechgym.reports.ReportRepository;
 import com.speechgym.reports.SpeechReportClient;
 import com.speechgym.sessions.SessionEntity;
@@ -89,7 +87,7 @@ class JobWorkerTest {
     private PdfReportGenerator pdfReportGenerator;
 
     @Test
-    void nlpFailureWaitsForVoiceBeforeMarkingJobFailed() throws Exception {
+    void nlpFailureIsReportedImmediatelyAndLateVoiceCannotRestoreRunningStatus() throws Exception {
         UUID jobId = UUID.randomUUID();
         UUID sessionId = UUID.randomUUID();
         UUID uploadId = UUID.randomUUID();
@@ -134,7 +132,7 @@ class JobWorkerTest {
                 throw new IllegalStateException("Voice analysis did not start.");
             }
             nlpFailed.countDown();
-            throw new IllegalStateException("Report service unavailable.");
+            throw new com.speechgym.reports.ReportGenerationException("MODEL_TIMEOUT", "Report service timed out.", null);
         });
 
         ExecutorService analysisExecutor = Executors.newFixedThreadPool(2);
@@ -150,14 +148,12 @@ class JobWorkerTest {
                 consumerExecutor
             );
             assertThat(nlpFailed.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThatThrownBy(() -> processing.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
-            verify(jobService, never()).markFailed(any(), any(), any());
-            releaseVoice.countDown();
             processing.get(5, TimeUnit.SECONDS);
-
-            var order = inOrder(jobService);
-            order.verify(jobService).markStageCompleted(eq(jobId), eq(JobStatus.RUNNING_VOICE), eq(85), any(), any());
-            order.verify(jobService).markFailed(eq(jobId), eq("WORKER_ERROR"), any());
+            verify(jobService).markFailed(eq(jobId), eq("MODEL_TIMEOUT"), eq("Report service timed out."));
+            releaseVoice.countDown();
+            analysisExecutor.shutdown();
+            assertThat(analysisExecutor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            verify(jobService, never()).markStageCompleted(any(), any(), anyInt(), any(), any());
             verify(jobService, never()).markDone(any());
         }
         finally {
@@ -238,7 +234,7 @@ class JobWorkerTest {
                     List.of(new AsrTranscription.AsrWord(0.0, 0.5, "privet"))
                 ))
             ));
-        when(speechReportClient.generateReport(any(), eq("investor_pitch"), anyInt(), any()))
+        when(speechReportClient.generateReport(any(), eq("thesis_defense"), anyInt(), any()))
             .thenReturn(new ReportAnalysisResponse(
                 new ReportAnalysisResponse.ReportPayload(
                     new ReportAnalysisResponse.PassportPitch(
@@ -271,7 +267,7 @@ class JobWorkerTest {
                         )
                     )
                 ),
-                new ReportAnalysisResponse.Meta("investor_pitch", "ru", 420, 1.2, "0:01", 100, true, "deepseek-flash")
+                new ReportAnalysisResponse.Meta("thesis_defense", "ru", 420, 1.2, "0:01", 100, true, "deepseek-flash")
             ));
         when(voiceAnalysisClient.analyze(any()))
             .thenReturn(new VoiceAnalysisResponse(
@@ -308,7 +304,7 @@ class JobWorkerTest {
                         true,
                         145.0,
                         false,
-                        new VoiceAnalysisResponse.Aggregate(100.0, 100.0, 100.0, "ok"),
+                        new VoiceAnalysisResponse.Aggregate(145.0, 145.0, 145.0, "ok"),
                         List.of()
                     )
                 ),
@@ -357,9 +353,9 @@ class JobWorkerTest {
         ArgumentCaptor<Map<String, Object>> whisperCaptor = ArgumentCaptor.forClass(Map.class);
         verify(speechReportClient).generateReport(
             whisperCaptor.capture(),
-            eq("investor_pitch"),
+            eq("thesis_defense"),
             eq(420),
-            eq("Focus on traction and the closing ask.")
+            org.mockito.ArgumentMatchers.startsWith("Focus on traction and the closing ask.")
         );
         assertThat(whisperCaptor.getValue()).containsEntry("language", "ru");
         assertThat(whisperCaptor.getValue().get("text")).isEqualTo("privet mir");
@@ -371,6 +367,9 @@ class JobWorkerTest {
         assertThat(voiceRequest.contentType()).isEqualTo("audio/wav");
         assertThat(new String(voiceRequest.audioBytes(), StandardCharsets.UTF_8)).isEqualTo("audio-bytes");
         assertThat(new String(voiceRequest.whisperJsonBytes(), StandardCharsets.UTF_8)).contains("\"language\":\"ru\"");
+        ArgumentCaptor<ReportEntity> reportCaptor = ArgumentCaptor.forClass(ReportEntity.class);
+        verify(reportRepository).save(reportCaptor.capture());
+        assertThat(reportCaptor.getValue().getPaceWpm()).isEqualTo(100);
         verify(jobService).markDone(jobId);
     }
 }

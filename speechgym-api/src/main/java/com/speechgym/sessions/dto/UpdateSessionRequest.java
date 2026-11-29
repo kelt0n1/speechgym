@@ -13,7 +13,7 @@ public record UpdateSessionRequest(
     @NotBlank @Size(max = 100) String audienceType,
     @Min(30) @Max(7200) int durationTargetSeconds,
     @NotBlank @Size(max = 100) String presentationStyle,
-    @Size(max = 2000) String notes,
+    @Size(max = 20000) String notes,
     @NotBlank @Size(max = 32) String difficultyLevel,
     @NotBlank @Size(max = 32) String coachingMode
 ) {

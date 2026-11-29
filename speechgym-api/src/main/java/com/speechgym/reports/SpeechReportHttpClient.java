@@ -54,7 +54,7 @@ public class SpeechReportHttpClient implements SpeechReportClient {
                         maxAttempts,
                         exception
                     );
-                    throw new IllegalStateException("Unable to generate speech report.", exception);
+                    throw providerFailure(exception);
                 }
 
                 long delayMs = backoff.toMillis();
@@ -101,6 +101,23 @@ public class SpeechReportHttpClient implements SpeechReportClient {
             return responseException.getStatusCode().is5xxServerError();
         }
         return false;
+    }
+
+    private IllegalStateException providerFailure(Exception exception) {
+        if (exception instanceof RestClientResponseException response) {
+            Map<String, String> messages = Map.of(
+                "MODEL_TIMEOUT", "DeepSeek не ответил вовремя. Аудио сохранено; повторите анализ позже.",
+                "MODEL_AUTHENTICATION_FAILED", "DeepSeek отклонил API-ключ. Проверьте настройки текстового сервиса.",
+                "MODEL_INSUFFICIENT_BALANCE", "Недостаточно средств на счёте DeepSeek. Аудио сохранено.",
+                "MODEL_NOT_CONFIGURED", "Не настроено подключение к DeepSeek. Проверьте настройки текстового сервиса.");
+            String body = response.getResponseBodyAsString();
+            for (var entry : messages.entrySet()) {
+                if (body.contains(entry.getKey())) {
+                    return new ReportGenerationException(entry.getKey(), entry.getValue(), exception);
+                }
+            }
+        }
+        return new IllegalStateException("Unable to generate speech report.", exception);
     }
 
     private Duration normalizeDuration(Duration duration) {

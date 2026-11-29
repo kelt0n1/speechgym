@@ -21,7 +21,7 @@ CONFIG = app.DeepSeekConfig(
 )
 
 
-def completion(content="<passport_pitch><strengths><item>Clear problem</item></strengths></passport_pitch>", finish="stop"):
+def completion(content='{"ok":true}', finish="stop"):
     return {
         "id": "test-completion", "object": "chat.completion", "created": 1,
         "model": "deepseek-flash",
@@ -46,10 +46,10 @@ class DeepSeekClientTests(unittest.TestCase):
 
         client = make_client(handler)
         try:
-            result = client.chat_tagged("Return tags", {"pitch": "demo"}, "passport_pitch")
+            result = client.chat_json("Return JSON", {"transcript": "demo"}, "diagnosis")
         finally:
             client.close()
-        self.assertEqual(result["passport_pitch"]["strengths"], ["Clear problem"])
+        self.assertTrue(result["ok"])
         self.assertEqual(len(requests), 1)
         self.assertEqual(str(requests[0].url), "https://api.deepseek.com/chat/completions")
         self.assertEqual(requests[0].headers["authorization"], "Bearer " + CONFIG.api_key)
@@ -76,22 +76,12 @@ class DeepSeekClientTests(unittest.TestCase):
         self.assertEqual(bodies[0]["thinking"], {"type": "enabled"})
         self.assertNotIn("temperature", bodies[0])
 
-    def test_invalid_tagged_output_is_repaired_once(self):
-        calls = []
-
-        def handler(request):
-            calls.append(json.loads(request.content))
-            return httpx2.Response(200, json=completion("invalid" if len(calls) == 1 else
-                "<passport_pitch><strengths><item>Repaired</item></strengths></passport_pitch>"))
-
-        client = make_client(handler)
+    def test_plain_text_response_is_preserved_for_the_report(self):
+        client = make_client(lambda request: httpx2.Response(200, json=completion("not JSON")))
         try:
-            result = client.chat_tagged("Return tags", {}, "passport_pitch")
+            self.assertEqual(client.chat_json("Return JSON", {}, "diagnosis"), {"unstructuredText": "not JSON"})
         finally:
             client.close()
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[1]["messages"][1]["content"], "invalid")
-        self.assertEqual(result["passport_pitch"]["strengths"], ["Repaired"])
 
     def test_status_errors_are_safe_and_not_retried_in_sdk(self):
         for status, expected_status, code in (
@@ -112,7 +102,7 @@ class DeepSeekClientTests(unittest.TestCase):
                 client = make_client(handler)
                 try:
                     with self.assertRaises(app.ModelProviderError) as caught:
-                        client.chat_tagged("Return tags", {}, "passport_pitch")
+                        client.chat_json("Return JSON", {}, "diagnosis")
                     self.assertEqual(caught.exception.status_code, expected_status)
                     self.assertEqual(caught.exception.code, code)
                     self.assertNotIn(CONFIG.api_key, str(caught.exception))
@@ -138,21 +128,27 @@ class DeepSeekClientTests(unittest.TestCase):
                 finally:
                     client.close()
 
-    def test_empty_and_truncated_output_is_rejected(self):
+    def test_missing_provider_output_is_reported(self):
         for payload, code in (
             (completion(""), "MODEL_EMPTY_RESPONSE"),
             (completion(None), "MODEL_EMPTY_RESPONSE"),
             ({**completion(), "choices": []}, "MODEL_EMPTY_RESPONSE"),
-            (completion("<passport_pitch>", "length"), "MODEL_OUTPUT_TRUNCATED"),
         ):
             with self.subTest(code=code):
                 client = make_client(lambda request: httpx2.Response(200, json=payload))
                 try:
                     with self.assertRaises(app.ModelProviderError) as caught:
-                        client.chat_tagged("Return tags", {}, "passport_pitch")
+                        client.chat_json("Return JSON", {}, "diagnosis")
                     self.assertEqual(caught.exception.code, code)
                 finally:
                     client.close()
+
+    def test_nonempty_output_is_kept_when_provider_reports_length_limit(self):
+        client = make_client(lambda request: httpx2.Response(200, json=completion('{"summary":"Ready"}', 'length')))
+        try:
+            self.assertEqual(client.chat_json('Return JSON', {}, 'diagnosis'), {'summary':'Ready'})
+        finally:
+            client.close()
 
     def test_settings_defaults_and_missing_key(self):
         with patch.object(app, "load_dotenv"), patch.dict(os.environ, {}, clear=True):
@@ -178,26 +174,19 @@ class DeepSeekClientTests(unittest.TestCase):
 
     def test_endpoint_returns_safe_dependency_failure(self):
         client = make_client(lambda request: httpx2.Response(401, json={"error": {"message": CONFIG.api_key}}))
-        with patch.object(app, "get_workflow", return_value=app.SpeechGymWorkflow(client)), TestClient(app.app) as http:
-            response = http.post("/report", json={"whisper_json": {"text": "Demo pitch"}})
+        with patch.object(app, "get_workflow", return_value=__import__("defense").DefenseWorkflow(client)), TestClient(app.app) as http:
+            response = http.post("/report", json={"whisper_json": {"text": "Исследовательский доклад " * 20}})
         self.assertEqual(response.status_code, 424)
         self.assertEqual(response.json()["detail"]["error"], "MODEL_AUTHENTICATION_FAILED")
         self.assertNotIn(CONFIG.api_key, response.text)
         self.assertTrue(client.sdk.is_closed())
 
     def test_endpoint_input_validation_does_not_call_provider(self):
-        def handler(request):
-            self.fail("Invalid input must not be sent to DeepSeek")
-
-        with TestClient(app.app) as http:
+        with patch.object(app, "get_workflow") as factory, TestClient(app.app) as http:
             self.assertEqual(http.post("/report", json={}).status_code, 422)
             self.assertEqual(http.post("/report", json={"whisper_json": {}, "target_duration_sec": 1}).status_code, 422)
-            client = make_client(handler)
-            with patch.object(app, "get_workflow", return_value=app.SpeechGymWorkflow(client)):
-                response = http.post("/report", json={"whisper_json": {"text": " "}})
-            self.assertEqual(response.status_code, 400)
-            self.assertEqual(response.json()["detail"]["error"], "EMPTY_TRANSCRIPT")
-            self.assertTrue(client.sdk.is_closed())
+            self.assertEqual(http.post("/report", json={"whisper_json": "invalid request shape"}).status_code, 422)
+        factory.assert_not_called()
 
 
 if __name__ == "__main__":

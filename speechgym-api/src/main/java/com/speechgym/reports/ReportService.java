@@ -107,6 +107,7 @@ public class ReportService {
             mapAnalysisMeta(analysis.meta()),
             mapVoiceAnalysis(voiceAnalysis),
             analysis.report().terminology(),
+            analysis.report().defense(),
             report.getCreatedAt()
         );
     }

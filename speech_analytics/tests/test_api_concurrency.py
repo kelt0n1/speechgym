@@ -24,7 +24,7 @@ class ReportConcurrencyTest(unittest.IsolatedAsyncioTestCase):
 
         workflow = Mock()
         workflow.run.side_effect = run_workflow
-        payload = app.ReportRequest(whisper_json={"text": "Demo pitch"}, pitch_type="investor_pitch", target_duration_sec=60)
+        payload = app.ReportRequest(whisper_json={"text": "Фрагмент научного доклада"}, target_duration_sec=60)
         with patch.object(app, "get_workflow", return_value=workflow):
             processing = asyncio.create_task(run_endpoint_function(
                 dependant=route.dependant,

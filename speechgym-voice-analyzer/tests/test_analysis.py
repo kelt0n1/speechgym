@@ -60,3 +60,38 @@ def test_invalid_whisper_json_returns_domain_error(tmp_path, analyzer):
         analyzer.analyze("session", audio, whisper.read_bytes())
 
     assert error.value.code == "INVALID_WHISPER_JSON"
+
+
+def test_analysis_budget_is_enforced_before_processing_more_segments(tmp_path, analyzer, monkeypatch):
+    from types import SimpleNamespace
+    import app.analysis as analysis_module
+    audio = tmp_path / 'audio.wav'
+    _write_wav(audio)
+    clock = iter([0, 1000])
+    monkeypatch.setattr(analysis_module, 'time', SimpleNamespace(perf_counter=lambda: next(clock)))
+    with pytest.raises(VoiceAnalyzerError) as error:
+        analyzer.analyze('session', audio, json.dumps({'segments': [
+            {'start': 0, 'end': 1.2, 'text': 'test valid segment'}]}).encode())
+    assert error.value.code == 'ANALYSIS_TIMEOUT'
+
+
+def test_transient_model_download_failure_can_be_retried(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import app.analysis as analysis_module
+    model = Mock()
+    model.to.return_value = model
+    attempts = []
+    def download(*args):
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise TimeoutError('temporary network failure')
+    monkeypatch.setattr(analysis_module, 'download_checkpoint', download)
+    monkeypatch.setattr(analysis_module.torchaudio, 'pipelines',
+        SimpleNamespace(WAVLM_BASE=SimpleNamespace(get_model=lambda **kwargs: model)))
+    probe = analysis_module.WavLmProbe('cpu', True)
+    assert probe._load() is None
+    assert probe.status['load_error']
+    assert probe._load() is model
+    assert probe.status['load_error'] is None
+    assert len(attempts) == 2

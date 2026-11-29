@@ -11,6 +11,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -159,6 +160,12 @@ public class PdfReportGenerator {
         ) throws IOException {
             startPage();
             renderHero(sessionTitle);
+            if (analysis != null && !analysis.report().defense().isEmpty()) {
+                renderDefense(analysis);
+                renderVoiceAnalysis(voiceAnalysis);
+                closePage();
+                return;
+            }
             renderPassport(result, analysis);
             renderNextVersion(analysis);
             renderRecommendations(result, analysis);
@@ -187,6 +194,132 @@ public class PdfReportGenerator {
 
             writeText("Сформировано " + LocalDate.now().format(DATE_FORMAT), MARGIN + 20f, y - 106f, 9f, fonts.regular(), SLATE_500);
             y -= height + 18f;
+        }
+
+        private Map<?, ?> object(Object value) {
+            return value instanceof Map<?, ?> map ? map : Map.of();
+        }
+
+        private List<?> array(Object value) {
+            return value instanceof List<?> list ? list : List.of();
+        }
+
+        private String value(Map<?, ?> map, String key) {
+            Object result = map.get(key);
+            return result == null ? "" : result.toString();
+        }
+
+        // Every block is bounded to a page; long model answers must never clip.
+        private void defenseText(String title, String text) throws IOException {
+            if (blank(text)) return;
+            if (title.length() > 70) {
+                text = title + ". " + text;
+                title = title.substring(0, 67) + "...";
+            }
+            List<String> lines = wrap(text, CONTENT_WIDTH - 36f, 10f, fonts.regular());
+            for (int i = 0; i < lines.size(); i += 34) {
+                String chunk = String.join(" ", lines.subList(i, Math.min(i + 34, lines.size())));
+                renderTextBlock(title + (i > 0 ? " (продолжение)" : ""), chunk, SLATE_50, SLATE_200, SLATE_900);
+            }
+        }
+
+        private void defenseEvidence(Object values) throws IOException {
+            for (Object raw : array(values)) {
+                Map<?, ?> item = object(raw);
+                Object time = item.get("startSec");
+                String stamp = time instanceof Number number
+                    ? "%d:%02d".formatted(number.intValue() / 60, number.intValue() % 60) : "Без тайминга";
+                defenseText("Фрагмент записи · " + stamp, "«" + value(item, "quote") + "»");
+            }
+        }
+
+        private void defenseAction(Object raw) throws IOException {
+            Map<?, ?> item = object(raw);
+            defenseText(value(item, "title"), value(item, "problem") + " " + value(item, "whyItMatters"));
+            defenseEvidence(item.get("evidence"));
+            defenseText("Что изменить", value(item, "action"));
+            defenseText("Проверка улучшения", value(item, "successCriterion"));
+        }
+
+        private void renderDefense(ReportAnalysisResponse analysis) throws IOException {
+            Map<String, Object> data = analysis.report().defense();
+            sectionTitle("Разбор защиты");
+            defenseText("Как комиссия услышит доклад", value(data, "executiveSummary"));
+            defenseText("Исследовательская линия", value(data, "researchStory"));
+            defenseText("Готовность к репетиции", value(data, "readinessSummary"));
+            defenseText("Как читать оценки", value(data, "scoreNote"));
+            for (Object item : array(data.get("priorityActions"))) defenseAction(item);
+            for (Object item : array(data.get("missingInformation"))) defenseText("Что дополнить", item.toString());
+
+            sectionTitle("Структура и доказательства");
+            for (Object raw : array(data.get("criteria"))) {
+                Map<?, ?> item = object(raw);
+                defenseText(value(item, "title") + " · " + value(item, "score") + "/4", value(item, "reasoning"));
+                defenseEvidence(item.get("evidence"));
+                defenseText("Следующая правка", value(item, "nextStep"));
+            }
+            for (Object raw : array(data.get("structure"))) {
+                Map<?, ?> item = object(raw);
+                defenseText(value(item, "title"), value(item, "diagnosis") + " " + value(item, "improvement"));
+                defenseEvidence(item.get("evidence"));
+            }
+
+            sectionTitle("Темп и ясность речи");
+            Map<?, ?> delivery = object(data.get("delivery"));
+            defenseText("Измерения", "Слов: " + value(delivery, "wordCount") + ". Длительность: " + value(delivery, "durationSec")
+                + " с. Средний темп: " + value(delivery, "overallWpm") + " слов/мин. Регламент: " + value(delivery, "targetDurationSec") + " с.");
+            defenseText("Точность измерений", value(delivery, "measurementNote") + " " + value(delivery, "paceGuidance"));
+            for (Object raw : array(delivery.get("windows"))) {
+                Map<?, ?> item = object(raw);
+                defenseText(value(item, "startSec") + "–" + value(item, "endSec") + " с · " + value(item, "wpm") + " слов/мин", value(item, "excerpt"));
+            }
+            for (Object item : array(data.get("deliveryAdvice"))) defenseAction(item);
+            Map<?, ?> coaching = object(data.get("coaching"));
+            if (!blank(value(coaching, "rawText"))) {
+                defenseText("Подготовка к защите", value(coaching, "rawText"));
+            }
+            for (Object item : array(coaching.get("pausePlan"))) defenseAction(item);
+            sectionTitle("Научные термины");
+            defenseText("Итог проверки", analysis.report().terminology().summary());
+            for (ReportAnalysisResponse.TermCheck term : analysis.report().terminology().items()) {
+                defenseText(term.term(), term.quote() + " " + term.explanation());
+                defenseText("Определение / рабочее пояснение", term.definition());
+                defenseText("Основание и рекомендация", term.source() + ". " + term.suggestion());
+            }
+            sectionTitle("Вопросы комиссии");
+            for (Object raw : array(coaching.get("questions"))) {
+                Map<?, ?> item = object(raw);
+                defenseText(value(item, "question"), value(item, "whyAsked"));
+                defenseText("Как построить ответ", value(item, "answerStrategy"));
+                defenseText("Что подготовить", value(item, "needsPreparation"));
+            }
+            sectionTitle("План репетиции");
+            for (Object raw : array(coaching.get("rehearsalPlan"))) {
+                Map<?, ?> item = object(raw);
+                defenseText(value(item, "title") + " · " + value(item, "minutes") + " мин", value(item, "instruction"));
+                defenseText("Готово, если", value(item, "successCriterion"));
+            }
+            defenseText("Вариант вступления", value(coaching, "opening"));
+            defenseText("Вариант заключения", value(coaching, "closing"));
+
+            sectionTitle("Следующая версия доклада");
+            Map<?, ?> rewrite = object(data.get("rewrite"));
+            defenseText("Регламент репетиции", "Объём: " + value(rewrite, "wordCount") + " слов. Прогноз: " + value(rewrite, "estimatedDurationSec") + " с. " + value(rewrite, "timingNote"));
+            for (Object raw : array(rewrite.get("blocks"))) {
+                Map<?, ?> item = object(raw);
+                defenseText(value(item, "label"), value(item, "text"));
+                defenseText("При репетиции", value(item, "deliveryNote"));
+            }
+            for (Object item : array(rewrite.get("missingFacts"))) defenseText("Недостающий факт", item.toString());
+            sectionTitle("Методика и сведения об анализе");
+            for (Object raw : array(data.get("sources"))) {
+                Map<?, ?> item = object(raw);
+                defenseText(value(item, "title"), value(item, "principle") + " " + value(item, "url"));
+            }
+            Map<?, ?> proof = object(data.get("provenance"));
+            defenseText("DeepSeek", value(proof, "configuredModel") + " · " + value(proof, "pipelineVersion")
+                + " · " + value(proof, "generatedAt") + ". Токенов: " + value(proof, "totalTokens") + ". Анализ: " + value(proof, "analysisId"));
+            for (Object item : array(data.get("limitations"))) defenseText("Границы выводов", item.toString());
         }
 
         private void renderTerminology(ReportAnalysisResponse analysis) throws IOException {
@@ -605,6 +738,20 @@ public class PdfReportGenerator {
                 String[] words = paragraph.replaceAll("\\s+", " ").trim().split(" ");
                 StringBuilder line = new StringBuilder();
                 for (String word : words) {
+                    if (textWidth(word, size, font) > width) {
+                        if (!line.isEmpty()) lines.add(line.toString());
+                        line = new StringBuilder();
+                        while (textWidth(word, size, font) > width) {
+                            int end = 0;
+                            while (end < word.length()) {
+                                int next = word.offsetByCodePoints(end, 1);
+                                if (textWidth(word.substring(0, next), size, font) > width && end > 0) break;
+                                end = next;
+                            }
+                            lines.add(word.substring(0, end));
+                            word = word.substring(end);
+                        }
+                    }
                     String candidate = line.isEmpty() ? word : line + " " + word;
                     if (textWidth(candidate, size, font) <= width) {
                         line = new StringBuilder(candidate);

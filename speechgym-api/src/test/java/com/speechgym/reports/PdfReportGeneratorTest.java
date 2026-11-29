@@ -10,9 +10,45 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import java.nio.file.Path;
+import javax.imageio.ImageIO;
+import org.apache.pdfbox.rendering.PDFRenderer;
 
 class PdfReportGeneratorTest {
     private final PdfReportGenerator generator = new PdfReportGenerator();
+
+    @Test
+    void plainTextModelAnswersAreIncludedInPdfWithoutSectionRequirements() throws Exception {
+        ReportAnalysisResponse analysis = new ObjectMapper().readValue("""
+            {"report":{"defense":{"schemaVersion":"defense-v2.0",
+             "executiveSummary":"Основной разбор научного доклада.",
+             "coaching":{"rawText":"Объясните личный вклад и отрепетируйте ответы комиссии."},
+             "rewrite":{"blocks":[{"label":"Речь","text":"Цель моей работы состоит в сравнении методов."}]}}}}
+            """, ReportAnalysisResponse.class);
+        ReportGenerationResult result = new ReportGenerationResult(0, 0, 0, 0, 0, 0,
+            "not_measured", List.of(), List.of(), List.of());
+        try (PDDocument document = Loader.loadPDF(generator.generate("Защита ВКР", result, analysis))) {
+            assertThat(new PDFTextStripper().getText(document)).contains("Основной разбор научного доклада",
+                "Объясните личный вклад", "Цель моей работы состоит в сравнении методов");
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "speechgym.defense.pdf", matches = ".+")
+    void realDockerPipelinePdfContainsFullDefenseAnalysis() throws Exception {
+        Path path = Path.of(System.getProperty("speechgym.defense.pdf"));
+        try (PDDocument document = Loader.loadPDF(path.toFile())) {
+            String text = new PDFTextStripper().getText(document);
+            assertThat(document.getNumberOfPages()).isGreaterThan(3);
+            assertThat(text).contains("Разбор защиты", "Структура и доказательства", "Темп и ясность речи",
+                "Научные термины", "Вопросы комиссии", "План репетиции", "Следующая версия доклада", "DeepSeek");
+            assertThat(text.length()).isGreaterThan(10000);
+            PDFRenderer renderer = new PDFRenderer(document);
+            ImageIO.write(renderer.renderImageWithDPI(0, 110), "PNG", path.resolveSibling("pdf-first-page.png").toFile());
+            ImageIO.write(renderer.renderImageWithDPI(document.getNumberOfPages() - 2, 110), "PNG", path.resolveSibling("pdf-methodology-page.png").toFile());
+        }
+    }
 
     @Test
     void terminologyFromAnalysisJsonIsIncludedInPdfAndLegacyReportsRemainReadable() throws Exception {

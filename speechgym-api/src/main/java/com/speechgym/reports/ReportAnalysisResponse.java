@@ -1,6 +1,7 @@
 package com.speechgym.reports;
 
 import java.util.List;
+import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -20,13 +21,19 @@ public record ReportAnalysisResponse(
         @JsonProperty("passport_pitch") PassportPitch passportPitch,
         @JsonProperty("next_pitch") NextPitch nextPitch,
         Recommendations recommendations,
-        Terminology terminology
+        Terminology terminology,
+        Map<String, Object> defense
     ) {
         public ReportPayload {
             passportPitch = passportPitch == null ? new PassportPitch(null, null, null) : passportPitch;
             nextPitch = nextPitch == null ? new NextPitch(null, null, null) : nextPitch;
             recommendations = recommendations == null ? new Recommendations(null, null) : recommendations;
             terminology = terminology == null ? new Terminology(false, null, null) : terminology;
+            defense = defense == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(defense));
+        }
+
+        public ReportPayload(PassportPitch passportPitch, NextPitch nextPitch, Recommendations recommendations, Terminology terminology) {
+            this(passportPitch, nextPitch, recommendations, terminology, null);
         }
 
         public ReportPayload(PassportPitch passportPitch, NextPitch nextPitch, Recommendations recommendations) {

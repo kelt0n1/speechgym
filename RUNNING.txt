@@ -1,5 +1,15 @@
 Запуск SpeechGym
 
+Полный рабочий запуск для PyQt-клиента из папки speechgym:
+docker compose --profile models up -d --build --wait --wait-timeout 420
+
+Клиент использует http://127.0.0.1:8080/api/v1. API работает на 8080,
+ASR — на 8000, текстовая аналитика — на 8001, голосовая — на 8002.
+Не останавливайте этот стек после проверки, пока пользуетесь клиентом.
+Для анализа сохраните ANALYSIS_WORKERS_ENABLED=true в корневом .env;
+при первом запуске модели должны стать healthy до включения обработчиков API,
+как описано ниже.
+
 Базовый состав: PostgreSQL 16, RabbitMQ и speechgym-api. Аудио, JSON и PDF
 хранятся в таблице storage_objects в PostgreSQL (поле content типа BYTEA).
 Имена speechgym-uploads и speechgym-artifacts остались логическими пространствами
