@@ -14,6 +14,7 @@ from PyQt5.QtGui import QFont, QDragEnterEvent, QDropEvent, QPainter, QColor, QP
 from styles import (C, BTN_OUTLINE_SM, BTN_PRIMARY,
                      BTN_WHITE_TRANSPARENT, PROGRESS_STYLE, apply_scroll_area_theme)
 from api_client import ApiWorker, api
+from report_content import model_sections, blocks as model_blocks
 from session_settings import (
     SessionSettingsDialog,
     format_duration_text,
@@ -25,7 +26,7 @@ from widgets import (Card, BadgePill, ScoreCircle, SmallScoreCircle,
 
 MAX_UPLOAD_SIZE_MB = 100
 MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
-ALLOWED_AUDIO_EXTENSIONS = ('.mp3', '.wav', '.m4a', '.mp4')
+ALLOWED_AUDIO_EXTENSIONS = ('.mp3', '.wav', '.m4a', '.mp4', '.aac', '.flac', '.ogg', '.opus', '.webm', '.mov', '.mkv', '.avi')
 QUEUE_WAIT_TIMEOUT_SEC = max(1, int(os.getenv('SPEECHGYM_QUEUE_WAIT_TIMEOUT_SEC', '60')))
 
 BACKEND_STAGE_LABELS = {
@@ -93,39 +94,6 @@ def localize_job_stage(stage) -> str:
             return translation
     return raw_stage
 
-# ── Mock analysis data ─────────────────────────────────────────────────────────
-class MetricCard(QFrame):
-    _uid = 0
-
-    def __init__(self, label, score, parent=None):
-        super().__init__(parent)
-        MetricCard._uid += 1
-        name = f'MetricCard{MetricCard._uid}'
-        self.setObjectName(name)
-        self.setStyleSheet(f"""
-            QFrame#{name} {{
-                background: {C['slate_50']};
-                border: 1px solid {C['slate_200']};
-                border-radius: 12px;
-            }}
-        """)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 14, 12, 14)
-        lay.setSpacing(8)
-        lay.setAlignment(Qt.AlignCenter)
-
-        lbl = QLabel(label.upper())
-        lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet(
-            f"font-size: 10px; font-weight: 600; color: {C['slate_600']}; "
-            f"letter-spacing: 1px; background: transparent; border: none;"
-        )
-        lay.addWidget(lbl)
-
-        circle = SmallScoreCircle(score, size=56)
-        lay.addWidget(circle, 0, Qt.AlignCenter)
-
-
 class ChatBubbleUser(QFrame):
     _uid = 0
 
@@ -179,340 +147,6 @@ class ChatBubbleAI(QFrame):
 
 
 # ── PDF Report preview ─────────────────────────────────────────────────────────
-class ReportWidget(QFrame):
-    _uid = 0
-
-    def __init__(self, data: dict, on_download, parent=None):
-        super().__init__(parent)
-        ReportWidget._uid += 1
-        name = f'ReportWidget{ReportWidget._uid}'
-        self.setObjectName(name)
-        self.setStyleSheet(f"""
-            QFrame#{name} {{
-                background: {C['white']};
-                border: 1px solid {C['slate_200']};
-                border-radius: 16px;
-            }}
-        """)
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        # ── Gradient header ────────────────────────────────────────
-        header = QFrame()
-        header.setObjectName('RHeader')
-        header.setStyleSheet(f"""
-            QFrame#RHeader {
-                background: qlineargradient(
-                    x1:0, y1:0, x2:1, y2:0,
-                    stop:0 {C['indigo_600']}, stop:1 {C['blue_600']}
-                );
-                border-radius: 0px;
-                border-top-left-radius: 16px;
-                border-top-right-radius: 16px;
-            }
-        """)
-        h_lay = QHBoxLayout(header)
-        h_lay.setContentsMargins(28, 22, 28, 22)
-
-        h_text = QVBoxLayout()
-        h_text.setSpacing(4)
-        h_title = QLabel('Отчет по анализу речи')
-        h_title.setStyleSheet('color: white; font-size: 20px; font-weight: 700; '
-                              'background: transparent; border: none;')
-        h_sub = QLabel('Обратная связь и выводы, сформированные ИИ')
-        h_sub.setStyleSheet('color: rgba(199,210,254,1); font-size: 13px; '
-                            'background: transparent; border: none;')
-        h_text.addWidget(h_title)
-        h_text.addWidget(h_sub)
-
-        btn_dl = QPushButton('⬇  Сохранить PDF')
-        btn_dl.setStyleSheet(BTN_WHITE_TRANSPARENT)
-        btn_dl.setFixedHeight(36)
-        btn_dl.setCursor(Qt.PointingHandCursor)
-        btn_dl.clicked.connect(on_download)
-
-        h_lay.addLayout(h_text)
-        h_lay.addStretch()
-        h_lay.addWidget(btn_dl)
-        root.addWidget(header)
-
-        # ── Body ───────────────────────────────────────────────────
-        body = QWidget()
-        body.setStyleSheet('background: transparent;')
-        b_lay = QVBoxLayout(body)
-        b_lay.setContentsMargins(28, 24, 28, 24)
-        b_lay.setSpacing(24)
-
-        # Overall score
-        score_sec = QVBoxLayout()
-        score_sec.setSpacing(10)
-        score_sec.setAlignment(Qt.AlignCenter)
-        ov_lbl = QLabel('ОБЩАЯ ОЦЕНКА')
-        ov_lbl.setAlignment(Qt.AlignCenter)
-        ov_lbl.setStyleSheet(f'font-size: 11px; font-weight: 600; color: {C["slate_600"]}; '
-                             f'letter-spacing: 1px; background: transparent; border: none;')
-        score_circle = ScoreCircle(data['overallScore'], size=112)
-        perf_txt = 'Отличное выступление!' if data['overallScore'] >= 85 \
-            else ('Хорошее выступление!' if data['overallScore'] >= 70 else 'Есть, что улучшить')
-        perf_lbl = QLabel(perf_txt)
-        perf_lbl.setAlignment(Qt.AlignCenter)
-        perf_lbl.setStyleSheet(f'font-size: 14px; color: {C["slate_600"]}; '
-                               f'background: transparent; border: none;')
-        score_sec.addWidget(ov_lbl)
-        score_sec.addWidget(score_circle, 0, Qt.AlignCenter)
-        score_sec.addWidget(perf_lbl)
-
-        score_w = QWidget()
-        score_w.setStyleSheet('background: transparent;')
-        score_w_lay = QVBoxLayout(score_w)
-        score_w_lay.addLayout(score_sec)
-        b_lay.addWidget(score_w)
-        b_lay.addWidget(Separator())
-
-        # Metrics grid
-        b_lay.addWidget(make_label('Метрики выступления', size=15, weight=QFont.DemiBold,
-                                   color=C['slate_900']))
-        metrics_grid = QGridLayout()
-        metrics_grid.setSpacing(12)
-        metrics = [
-            ('Ясность', data['clarity']),
-            ('Темп', data['pace']),
-            ('Уверенность', data['confidence']),
-            ('Структура', data['structure']),
-            ('Эмоциональный тон', data['emotionalTone']),
-            ('Слова-паразиты', 100 - data['fillerWords']),
-        ]
-        for i, (lbl, score) in enumerate(metrics):
-            metrics_grid.addWidget(MetricCard(lbl, score), i // 3, i % 3)
-        b_lay.addLayout(metrics_grid)
-
-        # Strengths
-        b_lay.addWidget(Separator())
-        s_header = QHBoxLayout()
-        s_icon = QLabel('↗')
-        s_icon.setStyleSheet(f'color: {C["green_600"]}; font-size: 18px; '
-                             f'background: transparent; border: none;')
-        s_header.addWidget(s_icon)
-        s_header.addWidget(make_label('Сильные стороны', size=15, weight=QFont.DemiBold,
-                                      color=C['slate_900']))
-        s_header.addStretch()
-        b_lay.addLayout(s_header)
-
-        for strength in data['strengths']:
-            row = QFrame()
-            row.setObjectName('StrengthRow')
-            row.setStyleSheet(f"""
-                QFrame#StrengthRow {{
-                    background: {C['green_50']};
-                    border: 1px solid {C['green_200']};
-                    border-radius: 8px;
-                }}
-            """)
-            r_lay = QHBoxLayout(row)
-            r_lay.setContentsMargins(12, 10, 12, 10)
-            r_lay.setSpacing(10)
-            ic = QLabel('✓')
-            ic.setFixedWidth(18)
-            ic.setStyleSheet(f'color: {C["green_600"]}; font-size: 14px; font-weight: bold; '
-                             f'background: transparent; border: none;')
-            tx = make_label(strength, size=14, color=C['slate_700'], wrap=True)
-            r_lay.addWidget(ic, 0, Qt.AlignTop)
-            r_lay.addWidget(tx, 1)
-            b_lay.addWidget(row)
-
-        # Weaknesses
-        b_lay.addWidget(Separator())
-        w_header = QHBoxLayout()
-        w_icon = QLabel('↘')
-        w_icon.setStyleSheet(f'color: {C["amber_600"]}; font-size: 18px; '
-                             f'background: transparent; border: none;')
-        w_header.addWidget(w_icon)
-        w_header.addWidget(make_label('Зоны роста', size=15,
-                                      weight=QFont.DemiBold, color=C['slate_900']))
-        w_header.addStretch()
-        b_lay.addLayout(w_header)
-
-        for weakness in data['weaknesses']:
-            row = QFrame()
-            row.setObjectName('WeakRow')
-            row.setStyleSheet(f"""
-                QFrame#WeakRow {{
-                    background: {C['amber_50']};
-                    border: 1px solid {C['amber_200']};
-                    border-radius: 8px;
-                }}
-            """)
-            r_lay = QHBoxLayout(row)
-            r_lay.setContentsMargins(12, 10, 12, 10)
-            r_lay.setSpacing(10)
-            ic = QLabel('!')
-            ic.setFixedWidth(18)
-            ic.setStyleSheet(f'color: {C["amber_600"]}; font-size: 16px; font-weight: bold; '
-                             f'background: transparent; border: none;')
-            tx = make_label(weakness, size=14, color=C['slate_700'], wrap=True)
-            r_lay.addWidget(ic, 0, Qt.AlignTop)
-            r_lay.addWidget(tx, 1)
-            b_lay.addWidget(row)
-
-        # Recommendations
-        b_lay.addWidget(Separator())
-        rec_header = QHBoxLayout()
-        rec_icon = QLabel('✦')
-        rec_icon.setStyleSheet(f'color: {C["indigo_600"]}; font-size: 16px; '
-                               f'background: transparent; border: none;')
-        rec_header.addWidget(rec_icon)
-        rec_header.addWidget(make_label('Практические рекомендации', size=15,
-                                        weight=QFont.DemiBold, color=C['slate_900']))
-        rec_header.addStretch()
-        b_lay.addLayout(rec_header)
-
-        for i, rec in enumerate(data['recommendations']):
-            row = QFrame()
-            row.setObjectName('RecRow')
-            row.setStyleSheet(f"""
-                QFrame#RecRow {{
-                    background: {C['indigo_50']};
-                    border: 1px solid {C['indigo_200']};
-                    border-radius: 8px;
-                }}
-            """)
-            r_lay = QHBoxLayout(row)
-            r_lay.setContentsMargins(12, 12, 12, 12)
-            r_lay.setSpacing(12)
-            num = NumberCircle(i + 1, size=24)
-            tx = make_label(rec, size=14, color=C['slate_700'], wrap=True)
-            r_lay.addWidget(num, 0, Qt.AlignTop)
-            r_lay.addWidget(tx, 1)
-            b_lay.addWidget(row)
-
-        root.addWidget(body)
-
-        # Footer
-        footer = QFrame()
-        footer.setObjectName('RFooter')
-        footer.setStyleSheet(f"""
-            QFrame#RFooter {{
-                background: {C['slate_50']};
-                border-top: 1px solid {C['slate_200']};
-                border-bottom-left-radius: 16px;
-                border-bottom-right-radius: 16px;
-            }}
-        """)
-        f_lay = QHBoxLayout(footer)
-        f_lay.setContentsMargins(28, 12, 28, 12)
-        from datetime import date
-        f_lbl = QLabel(f"Сформировано SpeechThesis AI  •  {date.today().strftime('%d.%m.%Y')}")
-        f_lbl.setAlignment(Qt.AlignCenter)
-        f_lbl.setStyleSheet(f'font-size: 12px; color: {C["slate_500"]}; '
-                            f'background: transparent; border: none;')
-        f_lay.addStretch()
-        f_lay.addWidget(f_lbl)
-        f_lay.addStretch()
-        root.addWidget(footer)
-
-
-class VoiceMetricChart(QWidget):
-    def __init__(self, metric: dict, parent=None):
-        super().__init__(parent)
-        self.metric = metric or {}
-        self.setMinimumHeight(170)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        series = [point for point in self.metric.get('series') or [] if self._as_float(point.get('value')) is not None]
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillRect(self.rect(), QColor(C['white']))
-        chart = QRectF(42, 18, max(40, self.width() - 62), max(60, self.height() - 48))
-        axis_pen = QPen(QColor(C['slate_200']), 1)
-        painter.setPen(axis_pen)
-        painter.drawRect(chart)
-        if not series:
-            painter.setPen(QColor(C['slate_500']))
-            painter.drawText(chart, Qt.AlignCenter, 'Нет данных')
-            painter.end()
-            return
-
-        values = [self._as_float(point.get('value')) for point in series]
-        times = [self._as_float(point.get('timeSec') if point.get('timeSec') is not None else point.get('time_sec')) or 0.0 for point in series]
-        threshold = self._as_float(self.metric.get('optimalThreshold') if self.metric.get('optimalThreshold') is not None else self.metric.get('optimal_threshold'))
-        unit = str(self.metric.get('unit') or 'score')
-        if unit == 'score':
-            y_min, y_max = 0.0, 1.0
-        else:
-            y_min = min(values + ([threshold] if threshold is not None else []))
-            y_max = max(values + ([threshold] if threshold is not None else []))
-            if y_min == y_max:
-                y_min -= 1.0
-                y_max += 1.0
-            padding = (y_max - y_min) * 0.15
-            y_min -= padding
-            y_max += padding
-        x_min, x_max = min(times), max(times)
-        if x_min == x_max:
-            x_min -= 1.0
-            x_max += 1.0
-
-        def point_xy(index: int, value: float):
-            x = chart.left() + ((times[index] - x_min) / (x_max - x_min)) * chart.width()
-            y = chart.bottom() - ((value - y_min) / (y_max - y_min)) * chart.height()
-            return x, y
-
-        if threshold is not None and y_min <= threshold <= y_max:
-            threshold_y = chart.bottom() - ((threshold - y_min) / (y_max - y_min)) * chart.height()
-            threshold_pen = QPen(QColor(C['amber_600']), 1, Qt.DashLine)
-            painter.setPen(threshold_pen)
-            painter.drawLine(QLineF(chart.left(), threshold_y, chart.right(), threshold_y))
-
-        path = QPainterPath()
-        x0, y0 = point_xy(0, values[0])
-        path.moveTo(x0, y0)
-        for index, value in enumerate(values[1:], start=1):
-            x, y = point_xy(index, value)
-            path.lineTo(x, y)
-        painter.setPen(QPen(QColor(C['indigo_600']), 2))
-        painter.drawPath(path)
-
-        for index, value in enumerate(values):
-            x, y = point_xy(index, value)
-            painter.setBrush(QColor(self._band_color(series[index].get('band'))))
-            painter.setPen(QPen(QColor(C['white']), 1))
-            painter.drawEllipse(QRectF(x - 4, y - 4, 8, 8))
-
-        painter.setPen(QColor(C['slate_500']))
-        painter.drawText(4, int(chart.top() + 8), self._format_value(y_max, unit))
-        painter.drawText(4, int(chart.bottom()), self._format_value(y_min, unit))
-        painter.end()
-
-    @staticmethod
-    def _as_float(value):
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return None
-
-    @staticmethod
-    def _band_color(band):
-        if band in ('good', 'excellent'):
-            return C['green_600']
-        if band == 'ok':
-            return C['blue_600']
-        if band == 'weak':
-            return C['amber_600']
-        return C['red_600']
-
-    @staticmethod
-    def _format_value(value, unit):
-        if unit == 'score':
-            return f'{int(round(value * 100))}%'
-        if unit == 'wpm':
-            return f'{int(round(value))}'
-        return f'{value:.1f}'
-
-
 class DefenseParagraph(QLabel):
     """A selectable paragraph that never compresses below its wrapped text."""
     def __init__(self, text, parent=None):
@@ -559,890 +193,157 @@ class DefenseCard(QFrame):
 
 
 class PitchReportWidget(QFrame):
-    _uid = 0
-    TABS = (
-        ('passport', 'Разбор защиты'),
-        ('structure', 'Структура и доказательства'),
-        ('delivery', 'Темп и ясность речи'),
-        ('newVersion', 'Следующая версия'),
-        ('recommendations', 'Рекомендации'),
-        ('terminology', 'Научные термины'),
-        ('preparation', 'Вопросы и репетиция'),
-        ('voiceAnalysis', 'Голосовой анализ'),
-    )
-
+    """Show the saved DeepSeek response. Empty model sections create no tabs."""
     def __init__(self, data: dict, on_download, parent=None):
         super().__init__(parent)
-        PitchReportWidget._uid += 1
-        object_name = f'PitchReportWidget{PitchReportWidget._uid}'
-        self.setObjectName(object_name)
         self._data = deepcopy(data or {})
-        self._active_tab = 'passport'
+        sections = model_sections(self._data)
+        self.TABS = tuple((key, title) for key, title, _ in sections)
+        self._active_tab = self.TABS[0][0] if self.TABS else ''
+        self._active_page = None
         self._tab_buttons = {}
-        self._equal_height_pairs = []
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.setStyleSheet(f"""
-            QFrame#{object_name} {{
-                background: {C['white']};
-                border: 1px solid {C['slate_200']};
-                border-radius: 20px;
-            }}
-        """)
-
+        self._tab_pages = {}
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setStyleSheet(f'QFrame {{ background:{C["white"]}; border:none; }}')
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-
-        header = QFrame()
-        self._report_header = header
-        header.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        header_name = f'{object_name}Header'
-        header.setObjectName(header_name)
-        header.setStyleSheet(f"""
-            QFrame#{header_name} {{
-                background: {C['slate_50']};
-                border: none;
-                border-top-left-radius: 20px;
-                border-top-right-radius: 20px;
-                border-bottom: 1px solid {C['slate_200']};
-            }}
-        """)
-        header_layout = QVBoxLayout(header)
-        header_layout.setContentsMargins(28, 22, 28, 22)
-        header_layout.setSpacing(16)
-
-        top_row = QHBoxLayout()
-        top_row.setSpacing(14)
-
-        title_col = QVBoxLayout()
-        title_col.setSpacing(4)
-        brand = QLabel('SpeechThesis')
-        brand.setStyleSheet(
-            f'color: {C["slate_500"]}; font-size: 11px; font-weight: 700; '
-            'letter-spacing: 1px; background: transparent; border: none;'
-        )
-        title = QLabel(self._data.get('reportTitle') or 'Разбор научного доклада')
-        title.setStyleSheet(
-            f'color: {C["slate_900"]}; font-size: 22px; font-weight: 700; '
-            'background: transparent; border: none;'
-        )
-        subtitle = QLabel(self._data.get('reportSubtitle') or '')
-        subtitle.setWordWrap(True)
-        subtitle.setStyleSheet(
-            f'color: {C["slate_600"]}; font-size: 13px; background: transparent; border: none;'
-        )
-        title_col.addWidget(brand)
-        title_col.addWidget(title)
-        title_col.addWidget(subtitle)
-
-        btn_dl = QPushButton('Сохранить PDF')
-        btn_dl.setFixedHeight(36)
-        btn_dl.setCursor(Qt.PointingHandCursor)
-        btn_dl.setStyleSheet(f"""
-            QPushButton {{
-                background: {C['white']};
-                color: {C['slate_700']};
-                border: 1px solid {C['slate_300']};
-                border-radius: 10px;
-                padding: 0 16px;
-                font-size: 13px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{
-                background: {C['slate_100']};
-                border-color: {C['slate_400']};
-            }}
-            QPushButton:pressed {{
-                background: {C['slate_200']};
-            }}
-        """)
-        btn_dl.clicked.connect(on_download)
-
-        top_row.addLayout(title_col, 1)
-        top_row.addWidget(btn_dl, 0, Qt.AlignTop)
-        header_layout.addLayout(top_row)
-
+        self._report_header = QFrame()
+        header = QVBoxLayout(self._report_header)
+        header.setContentsMargins(24, 22, 24, 18)
+        header.setSpacing(14)
+        row = QHBoxLayout()
+        title = QVBoxLayout()
+        title.addWidget(make_label('SpeechThesis', size=11, color=C['slate_500']))
+        title.addWidget(make_label(self._data.get('reportTitle') or 'Разбор выступления', size=22, weight=QFont.Bold, wrap=True))
+        row.addLayout(title, 1)
+        button = QPushButton('Сохранить PDF')
+        button.setCursor(Qt.PointingHandCursor)
+        button.setStyleSheet(BTN_OUTLINE_SM)
+        button.setFixedHeight(36)
+        button.clicked.connect(on_download)
+        row.addWidget(button, 0, Qt.AlignTop)
+        header.addLayout(row)
         self._tabs_layout = QGridLayout()
-        self._tabs_layout.setSpacing(10)
-        for tab_key, label in self.TABS:
-            button = QPushButton(label)
-            button.setCursor(Qt.PointingHandCursor)
-            button.setFixedHeight(38)
-            button.clicked.connect(lambda _, tab_key=tab_key: self._set_active_tab(tab_key))
-            self._tab_buttons[tab_key] = button
-            tab_index = len(self._tab_buttons) - 1
-            self._tabs_layout.addWidget(button, tab_index // 3, tab_index % 3)
-        header_layout.addLayout(self._tabs_layout)
-        root.addWidget(header)
-
+        self._tabs_layout.setSpacing(8)
+        for key, caption in self.TABS:
+            tab = QPushButton(caption)
+            tab.setFixedHeight(38)
+            tab.setCursor(Qt.PointingHandCursor)
+            tab.clicked.connect(lambda checked=False, key=key: self._set_active_tab(key))
+            self._tab_buttons[key] = tab
+        if len(self.TABS) > 1:
+            header.addLayout(self._tabs_layout)
+        else:
+            for tab in self._tab_buttons.values():
+                tab.hide()
+        root.addWidget(self._report_header)
         self.content_host = QWidget()
-        self.content_host.setStyleSheet('background: transparent; border: none;')
-        self.content_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.content_layout = QVBoxLayout(self.content_host)
         self.content_layout.setContentsMargins(0, 0, 0, 0)
-        self.content_layout.setSpacing(0)
-        root.addWidget(self.content_host, 0, Qt.AlignTop)
-
-        self._passport_page, self._passport_layout = self._build_page()
-        self._new_version_page, self._new_version_layout = self._build_page()
-        self._recommendations_page, self._recommendations_layout = self._build_page()
-        self._voice_analysis_page, self._voice_analysis_layout = self._build_page()
-        self._terminology_page, self._terminology_layout = self._build_page()
-        self._defense_pages = {key: self._build_page() for key in ('structure', 'delivery', 'preparation')}
-        self._tab_pages = {
-            'passport': self._passport_page,
-            'newVersion': self._new_version_page,
-            'recommendations': self._recommendations_page,
-            'voiceAnalysis': self._voice_analysis_page,
-            'terminology': self._terminology_page,
-            **{key: pair[0] for key, pair in self._defense_pages.items()},
-        }
-        self._active_page = None
-
-        self._populate_passport_page()
-        self._populate_new_version_page()
-        self._populate_recommendations_page()
-        self._populate_voice_analysis_page()
-        self._populate_terminology_page()
-        for key, (_, layout) in self._defense_pages.items():
-            self._populate_defense_page(key, layout)
-        self._refresh_tab_buttons()
-        self._set_active_tab('passport')
+        root.addWidget(self.content_host)
+        for key, caption, content in sections:
+            page = QWidget(self.content_host)
+            layout = QVBoxLayout(page)
+            layout.setContentsMargins(24, 12, 24, 20)
+            layout.setSpacing(14)
+            layout.setAlignment(Qt.AlignTop)
+            for heading, paragraphs in model_blocks(content):
+                if not paragraphs:
+                    continue
+                card = DefenseCard({'bg': C['slate_50'], 'border': C['slate_200']})
+                body = QVBoxLayout(card)
+                body.setContentsMargins(18, 18, 18, 18)
+                body.setSpacing(10)
+                if heading:
+                    label = DefenseParagraph(heading)
+                    label.setStyleSheet(f'font-size:17px;font-weight:700;color:{C["slate_900"]};border:none;')
+                    body.addWidget(label)
+                for paragraph in paragraphs:
+                    label = DefenseParagraph(paragraph)
+                    label.setStyleSheet(f'font-size:14px;color:{C["slate_700"]};border:none;')
+                    body.addWidget(label)
+                layout.addWidget(card)
+            self._tab_pages[key] = page
+            page.hide()
+        self._report_footer = QFrame()
+        footer = QHBoxLayout(self._report_footer)
+        footer.setContentsMargins(24, 12, 24, 16)
+        footer.addWidget(make_label('DeepSeek', size=11, color=C['slate_500']))
+        root.addWidget(self._report_footer)
+        if self.TABS:
+            self._set_active_tab(self._active_tab)
+        else:
+            self.hide()
         QTimer.singleShot(0, self._sync_active_tab_height)
 
-        footer = QFrame()
-        self._report_footer = footer
-        footer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        footer_name = f'{object_name}Footer'
-        footer.setObjectName(footer_name)
-        footer.setStyleSheet(f"""
-            QFrame#{footer_name} {{
-                background: {C['slate_50']};
-                border: none;
-                border-top: 1px solid {C['slate_200']};
-                border-bottom-left-radius: 20px;
-                border-bottom-right-radius: 20px;
-            }}
-        """)
-        footer_layout = QHBoxLayout(footer)
-        footer_layout.setContentsMargins(28, 12, 28, 12)
-        from datetime import date
-        footer_label = QLabel(f"Сформировано SpeechThesis AI  •  {date.today().strftime('%d.%m.%Y')}")
-        footer_label.setAlignment(Qt.AlignCenter)
-        footer_label.setStyleSheet(
-            f'font-size: 12px; color: {C["slate_500"]}; background: transparent; border: none;'
-        )
-        footer_layout.addStretch()
-        footer_layout.addWidget(footer_label)
-        footer_layout.addStretch()
-        root.addWidget(footer)
-
-    def _build_page(self):
-        page = QWidget()
-        page.setStyleSheet('background: transparent;')
-        page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 24, 28, 28)
-        layout.setSpacing(18)
-        return page, layout
-
-    @staticmethod
-    def _clear_layout(layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            child_layout = item.layout()
-            if widget is not None:
-                widget.deleteLater()
-            elif child_layout is not None:
-                PitchReportWidget._clear_layout(child_layout)
-
-    def _set_active_tab(self, tab_key: str):
+    def _set_active_tab(self, tab_key):
+        if tab_key not in self._tab_pages:
+            return
         self._active_tab = tab_key
+        for key, page in self._tab_pages.items():
+            if key != tab_key:
+                self.content_layout.removeWidget(page)
+                page.hide()
+        self._active_page = self._tab_pages[tab_key]
+        self.content_layout.addWidget(self._active_page)
+        self._active_page.show()
         self._refresh_tab_buttons()
-        target_page = self._tab_pages.get(tab_key, self._passport_page)
-        while self.content_layout.count():
-            item = self.content_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.hide()
-                widget.setParent(None)
-
-        target_page.setParent(self.content_host)
-        self.content_layout.addWidget(target_page, 0, Qt.AlignTop)
-        target_page.show()
-        self._active_page = target_page
         self._sync_active_tab_height()
         QTimer.singleShot(0, self._sync_active_tab_height)
 
+    def _refresh_tab_buttons(self):
+        if len(self.TABS) < 2:
+            return
+        columns = 3 if self.width() >= 800 else 2
+        for index, (key, _) in enumerate(self.TABS):
+            tab = self._tab_buttons[key]
+            self._tabs_layout.addWidget(tab, index // columns, index % columns)
+            active = key == self._active_tab
+            tab.setStyleSheet(f'QPushButton {{ background:{C["indigo_600"] if active else C["slate_50"]}; color:{"#FFFFFF" if active else C["slate_700"]};border:1px solid {C["slate_200"]};border-radius:9px;padding:6px 10px;font-weight:600; }}')
+
     def _sync_active_tab_height(self):
-        current_widget = self._active_page
-        if current_widget is None:
+        page = self._active_page
+        if page is None:
             return
-        layout = current_widget.layout()
-        if self._data.get('defenseAnalysis') and layout is not None and hasattr(self, '_report_footer'):
-            width = max(100, self.contentsRect().width())
-            margins = layout.contentsMargins()
-            for card in current_widget.findChildren(DefenseCard):
-                card.resize(max(100, width - margins.left() - margins.right()), card.height())
-            layout.activate()
-            height = layout.totalHeightForWidth(width)
-            if height < 0:
-                height = layout.sizeHint().height()
-            current_widget.setFixedHeight(height)
-            self.content_host.setFixedHeight(height)
-            total = height
-            for part in (self._report_header, self._report_footer):
-                part_layout = part.layout()
-                part_height = part_layout.totalHeightForWidth(width)
-                if part_height < 0:
-                    part_height = part_layout.sizeHint().height()
-                part.setFixedHeight(part_height)
-                total += part_height
-            self.setFixedHeight(total + 2)
-            self.updateGeometry()
-            return
-        if layout is not None:
-            layout.activate()
-        if self._active_tab == 'recommendations':
-            self._sync_equal_height_pairs()
-        current_widget.adjustSize()
-        self.content_host.adjustSize()
-        self.content_host.updateGeometry()
-        root_layout = self.layout()
-        if root_layout is not None:
-            root_layout.activate()
+        width = max(100, self.contentsRect().width())
+        layout = page.layout()
+        margins = layout.contentsMargins()
+        card_width = max(50, width - margins.left() - margins.right())
+        height = margins.top() + margins.bottom() + max(0, layout.count() - 1) * layout.spacing()
+        for index in range(layout.count()):
+            card = layout.itemAt(index).widget()
+            body = card.layout()
+            cm = body.contentsMargins()
+            inner = max(20, card_width - cm.left() - cm.right())
+            card_height = cm.top() + cm.bottom() + max(0, body.count() - 1) * body.spacing()
+            for number in range(body.count()):
+                label = body.itemAt(number).widget()
+                line_height = max(1, label.heightForWidth(inner))
+                label.resize(inner, line_height)
+                label.setFixedHeight(line_height)
+                card_height += line_height
+            card.resize(card_width, card_height)
+            card.setFixedHeight(card_height)
+            height += card_height
+        page.setFixedHeight(height)
+        self.content_host.setFixedHeight(height)
+        self._report_header.layout().activate()
+        self._report_footer.layout().activate()
+        header = self._report_header.sizeHint().height()
+        footer = self._report_footer.sizeHint().height()
+        self._report_header.setFixedHeight(header)
+        self._report_footer.setFixedHeight(footer)
+        self.setFixedHeight(header + height + footer)
         self.updateGeometry()
-        parent = self.parentWidget()
-        if parent is not None:
-            parent.updateGeometry()
-
-    def _register_equal_height_pair(self, left: QFrame, right: QFrame):
-        self._equal_height_pairs.append((left, right))
-        left.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        right.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-
-    def _sync_equal_height_pairs(self):
-        active_page = self._active_page
-        if active_page is None:
-            return
-        for left, right in self._equal_height_pairs:
-            if not self._is_child_of(left, active_page):
-                continue
-            for panel in (left, right):
-                panel.setMinimumHeight(0)
-                panel.setMaximumHeight(16777215)
-                panel_layout = panel.layout()
-                if panel_layout is not None:
-                    panel_layout.activate()
-            target_height = max(
-                left.sizeHint().height(),
-                right.sizeHint().height(),
-                left.minimumSizeHint().height(),
-                right.minimumSizeHint().height(),
-            )
-            left.setFixedHeight(target_height)
-            right.setFixedHeight(target_height)
-
-    @staticmethod
-    def _is_child_of(widget, parent) -> bool:
-        current = widget
-        while current is not None:
-            if current is parent:
-                return True
-            current = current.parentWidget()
-        return False
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        columns = 3 if self.width() < 1100 else 4
-        for index, button in enumerate(self._tab_buttons.values()):
-            self._tabs_layout.addWidget(button, index // columns, index % columns)
-        QTimer.singleShot(0, self._sync_active_tab_height)
-
-    def _refresh_tab_buttons(self):
-        for tab_key, button in self._tab_buttons.items():
-            if tab_key == self._active_tab:
-                button.setStyleSheet(f"""
-                    QPushButton {{
-                        background: {C['indigo_600']};
-                        color: #FFFFFF;
-                        border: 1px solid {C['indigo_600']};
-                        border-radius: 10px;
-                        padding: 0 16px;
-                        font-size: 13px;
-                        font-weight: 600;
-                    }}
-                """)
-            else:
-                button.setStyleSheet(f"""
-                    QPushButton {{
-                        background: {C['slate_100']};
-                        color: {C['slate_700']};
-                        border: 1px solid {C['slate_200']};
-                        border-radius: 10px;
-                        padding: 0 16px;
-                        font-size: 13px;
-                        font-weight: 600;
-                    }}
-                    QPushButton:hover {{
-                        background: {C['slate_200']};
-                    }}
-                """)
-
-    @staticmethod
-    def _tone_palette(tone: str) -> dict:
-        palettes = {
-            'success': {'bg': C['green_50'], 'border': C['green_200'], 'text': C['green_600']},
-            'warning': {'bg': C['amber_50'], 'border': C['amber_200'], 'text': C['amber_600']},
-            'danger': {'bg': C['red_50'], 'border': C['red_200'], 'text': C['red_700']},
-            'info': {'bg': C['indigo_50'], 'border': C['indigo_200'], 'text': C['indigo_600']},
-            'accent': {'bg': C['violet_100'], 'border': C['indigo_200'], 'text': C['violet_600']},
-            'neutral': {'bg': C['slate_50'], 'border': C['slate_200'], 'text': C['slate_600']},
-        }
-        return palettes.get(tone, palettes['neutral'])
-
-    def _make_panel(self, *, bg=None, border=None, radius=16):
-        panel = QFrame()
-        panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        PitchReportWidget._panel_uid = getattr(PitchReportWidget, '_panel_uid', 0) + 1
-        panel_name = f'PitchReportPanel{PitchReportWidget._panel_uid}'
-        panel.setObjectName(panel_name)
-        panel.setStyleSheet(f"""
-            QFrame#{panel_name} {{
-                background: {bg or C['white']};
-                border: 1px solid {border or C['slate_200']};
-                border-radius: {radius}px;
-            }}
-        """)
-        return panel
-
-    def _make_context_card(self, label: str, value: str, *, tone='neutral'):
-        palette = self._tone_palette(tone)
-        card = self._make_panel(bg=C['white'], border=C['slate_200'], radius=14)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(6)
-        layout.addWidget(make_label(label, size=11, weight=QFont.Medium, color=C['slate_500']))
-        layout.addWidget(make_label(value, size=15, weight=QFont.DemiBold, color=palette['text'], wrap=True))
-        return card
-
-    def _make_banner(self, pill_text: str, body_text: str, *, tone='info'):
-        palette = self._tone_palette(tone)
-        banner = self._make_panel(bg=palette['bg'], border=palette['border'], radius=16)
-        layout = QVBoxLayout(banner)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
-        layout.addWidget(
-            make_label(pill_text, size=13, weight=QFont.DemiBold, color=C['slate_900']),
-            0,
-            Qt.AlignLeft,
-        )
-        layout.addWidget(make_label(body_text, size=14, color=C['slate_700'], wrap=True))
-        return banner
-
-    def _make_section_card(self, title: str, items: list[str], *, tone='neutral'):
-        palette = self._tone_palette(tone)
-        card = self._make_panel(bg=C['white'], border=C['slate_200'], radius=16)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
-
-        header = QHBoxLayout()
-        header.setSpacing(10)
-        marker = QLabel('•')
-        marker.setStyleSheet(
-            f'color: {palette["text"]}; font-size: 22px; font-weight: 700; background: transparent; border: none;'
-        )
-        header.addWidget(marker, 0, Qt.AlignTop)
-        header.addWidget(make_label(title, size=18, weight=QFont.Bold, color=C['slate_900']))
-        header.addStretch()
-        layout.addLayout(header)
-
-        for item in items:
-            row = QHBoxLayout()
-            row.setSpacing(10)
-            dot = QLabel('•')
-            dot.setFixedWidth(12)
-            dot.setStyleSheet(
-                f'color: {palette["text"]}; font-size: 18px; background: transparent; border: none;'
-            )
-            row.addWidget(dot, 0, Qt.AlignTop)
-            row.addWidget(make_label(item, size=14, color=C['slate_700'], wrap=True), 1)
-            layout.addLayout(row)
-        return card
-
-    def _make_quote_panel(self, title: str, text: str, *, tone='neutral'):
-        palette = self._tone_palette(tone)
-        panel = self._make_panel(bg=palette['bg'], border=palette['border'], radius=14)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(8)
-        layout.setAlignment(Qt.AlignTop)
-        layout.addWidget(make_label(title, size=11, weight=QFont.Bold, color=C['slate_500']))
-        quote = make_label(f'“{text}”', size=14, color=C['slate_700'], wrap=True)
-        font = quote.font()
-        font.setItalic(True)
-        quote.setFont(font)
-        layout.addWidget(quote, 0, Qt.AlignTop)
-        layout.addStretch()
-        return panel
-
-    def _make_text_panel(self, title: str, text: str, *, tone='neutral'):
-        palette = self._tone_palette(tone)
-        panel = self._make_panel(bg=palette['bg'], border=palette['border'], radius=14)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(6)
-        layout.setAlignment(Qt.AlignTop)
-        layout.addWidget(make_label(title, size=12, weight=QFont.Bold, color=C['slate_700']))
-        layout.addWidget(make_label(text, size=13, color=C['slate_700'], wrap=True), 0, Qt.AlignTop)
-        layout.addStretch()
-        return panel
-
-    def _populate_passport_page(self):
-        self._clear_layout(self._passport_layout)
-        if self._data.get('defenseAnalysis'):
-            self._populate_defense_page('overview', self._passport_layout)
-            return
-        context = self._data.get('context') or {}
-
-        cards_row = QHBoxLayout()
-        cards_row.setSpacing(12)
+        if hasattr(self, '_report_footer'):
+            self._refresh_tab_buttons()
+            self._sync_active_tab_height()
 
 
-        cards_row.addWidget(self._make_context_card('Лимит времени', context.get('timeLimit') or 'Не указан'))
-        cards_row.addWidget(
-            self._make_context_card(
-                'Текущая длина',
-                context.get('currentLength') or 'Нет данных',
-                tone=context.get('currentLengthTone') or 'warning',
-            ),
-            0,
-            Qt.AlignTop,
-        )
-        self._passport_layout.addLayout(cards_row)
-        self._passport_layout.addWidget(
-            self._make_banner(
-                self._data.get('statusPill') or 'Нужна доработка',
-                self._data.get('statusSummary') or '',
-                tone='info',
-            )
-        )
-        strengths = self._data.get('strengths') or []
-        blockers = self._data.get('blockers') or []
-        next_changes = self._data.get('nextVersionChanges') or []
-        if strengths:
-            self._passport_layout.addWidget(
-                self._make_section_card('Что уже сильное', strengths, tone='success')
-            )
-        if blockers:
-            self._passport_layout.addWidget(
-                self._make_section_card('Что мешает сейчас', blockers, tone='warning')
-            )
-        if next_changes:
-            self._passport_layout.addWidget(
-                self._make_section_card(
-                    'Что изменится в следующей версии',
-                    next_changes,
-                    tone='info',
-                )
-            )
-
-    def _populate_new_version_page(self):
-        if self._data.get('defenseAnalysis'):
-            self._populate_defense_page('rewrite', self._new_version_layout)
-            return
-        self._clear_layout(self._new_version_layout)
-        next_version = self._data.get('nextVersion') or {}
-        blocks = list(next_version.get('blocks') or [])
-        if not blocks:
-            full_text = str(next_version.get('fullText') or next_version.get('full_text') or '').strip()
-            if full_text:
-                blocks = [{
-                    'title': next_version.get('title') or 'Следующая версия доклада',
-                    'content': full_text,
-                }]
-
-        for block in blocks:
-            card = self._make_panel(bg=C['white'], border=C['slate_200'], radius=16)
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(0, 0, 0, 0)
-            card_layout.setSpacing(0)
-
-            head = QFrame()
-            head.setStyleSheet(f"""
-                background: {C['slate_50']};
-                border: none;
-                border-bottom: 1px solid {C['slate_200']};
-                border-top-left-radius: 16px;
-                border-top-right-radius: 16px;
-            """)
-            head_layout = QHBoxLayout(head)
-            head_layout.setContentsMargins(18, 14, 18, 14)
-            head_layout.setSpacing(10)
-            head_layout.addWidget(make_label(block.get('title') or block.get('label') or '', size=15, weight=QFont.Bold))
-            head_layout.addStretch()
-            card_layout.addWidget(head)
-
-            body = QWidget()
-            body_layout = QVBoxLayout(body)
-            body_layout.setContentsMargins(18, 16, 18, 18)
-            body_layout.setSpacing(0)
-            body_layout.addWidget(make_label(block.get('content') or block.get('text') or '', size=14, color=C['slate_700'], wrap=True))
-            card_layout.addWidget(body)
-            self._new_version_layout.addWidget(card)
-
-        if not str(next_version.get('note') or '').strip():
-            return
-
-        note_card = self._make_panel(bg=C['blue_50'], border=C['blue_100'], radius=16)
-        note_layout = QVBoxLayout(note_card)
-        note_layout.setContentsMargins(18, 16, 18, 16)
-        note_layout.setSpacing(6)
-        note_layout.addWidget(make_label('Примечание', size=13, weight=QFont.Bold, color=C['slate_700']))
-        note_layout.addWidget(make_label(next_version.get('note') or '', size=13, color=C['slate_700'], wrap=True))
-        self._new_version_layout.addWidget(note_card)
-
-    def _populate_recommendations_page(self):
-        if self._data.get('defenseAnalysis'):
-            self._populate_defense_page('edits', self._recommendations_layout)
-            return
-        self._clear_layout(self._recommendations_layout)
-        self._equal_height_pairs = []
-
-        summary = self._make_panel(bg=C['violet_100'], border=C['indigo_200'], radius=16)
-        summary_layout = QVBoxLayout(summary)
-        summary_layout.setContentsMargins(20, 18, 20, 18)
-        summary_layout.setSpacing(10)
-        summary_layout.addWidget(make_label('Главные улучшения', size=20, weight=QFont.Bold))
-        for item in self._data.get('recommendationsSummary') or []:
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            dot = QLabel('•')
-            dot.setStyleSheet(
-                f'color: {C["violet_600"]}; font-size: 18px; background: transparent; border: none;'
-            )
-            row.addWidget(dot, 0, Qt.AlignTop)
-            row.addWidget(make_label(item, size=13, color=C['slate_700'], wrap=True), 1)
-            summary_layout.addLayout(row)
-        self._recommendations_layout.addWidget(summary)
-
-        for change in self._data.get('recommendations') or []:
-            card = self._make_panel(bg=C['white'], border=C['slate_200'], radius=16)
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(0, 0, 0, 0)
-            card_layout.setSpacing(0)
-
-            title_bar = QFrame()
-            title_bar.setStyleSheet(f"""
-                background: {C['indigo_600']};
-                border: none;
-                border-top-left-radius: 16px;
-                border-top-right-radius: 16px;
-            """)
-            title_layout = QHBoxLayout(title_bar)
-            title_layout.setContentsMargins(18, 14, 18, 14)
-            title_layout.addWidget(make_label(change.get('section') or '', size=15, weight=QFont.Bold, color='#FFFFFF'))
-            title_layout.addStretch()
-            card_layout.addWidget(title_bar)
-
-            content = QWidget()
-            content_layout = QVBoxLayout(content)
-            content_layout.setContentsMargins(18, 18, 18, 18)
-            content_layout.setSpacing(14)
-
-            compare_row = QHBoxLayout()
-            compare_row.setSpacing(12)
-            before_panel = self._make_quote_panel('Было', change.get('before') or '', tone='danger')
-            after_panel = self._make_quote_panel('Стало', change.get('after') or '', tone='success')
-            self._register_equal_height_pair(before_panel, after_panel)
-            compare_row.addWidget(before_panel, 1, Qt.AlignTop)
-            compare_row.addWidget(after_panel, 1, Qt.AlignTop)
-            content_layout.addLayout(compare_row)
-
-            explain_row = QHBoxLayout()
-            explain_row.setSpacing(12)
-            old_reason_panel = self._make_text_panel('Почему старая версия слабее', change.get('whyOldWasWeaker') or '', tone='warning')
-            new_reason_panel = self._make_text_panel('Почему новая версия лучше', change.get('whyNewIsBetter') or '', tone='success')
-            self._register_equal_height_pair(old_reason_panel, new_reason_panel)
-            explain_row.addWidget(old_reason_panel, 1, Qt.AlignTop)
-            explain_row.addWidget(new_reason_panel, 1, Qt.AlignTop)
-            content_layout.addLayout(explain_row)
-
-            impact_row = QHBoxLayout()
-            impact_row.setSpacing(12)
-            understands_panel = self._make_text_panel('Что аудитория понимает', change.get('whatAudienceUnderstands') or '', tone='info')
-            feels_panel = self._make_text_panel('Что аудитория чувствует', change.get('whatAudienceFeels') or '', tone='accent')
-            self._register_equal_height_pair(understands_panel, feels_panel)
-            impact_row.addWidget(understands_panel, 1, Qt.AlignTop)
-            impact_row.addWidget(feels_panel, 1, Qt.AlignTop)
-            content_layout.addLayout(impact_row)
-
-            card_layout.addWidget(content)
-            self._recommendations_layout.addWidget(card)
-
-
-
-    @staticmethod
-    def _evidence_lines(items):
-        lines = []
-        for item in items or []:
-            start = item.get('startSec')
-            stamp = f"{int(start)//60}:{int(start)%60:02d}" if start is not None else 'Без тайминга'
-            lines.append(f"{stamp} · «{item.get('quote', '')}»")
-        return lines
-
-    def _defense_card(self, layout, title, lines, tone='neutral'):
-        values = [str(line) for line in lines if line is not None and str(line).strip()]
-        if values:
-            palette = self._tone_palette(tone)
-            card = DefenseCard(palette)
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(20, 20, 20, 20)
-            card_layout.setSpacing(12)
-            heading = DefenseParagraph(title)
-            heading.setStyleSheet(f"font-size:18px; font-weight:700; color:{C['slate_900']}; background:transparent; border:none;")
-            card_layout.addWidget(heading)
-            for text in values:
-                label = DefenseParagraph(text)
-                label.setStyleSheet(f"font-size:14px; color:{C['slate_700']}; background:transparent; border:none;")
-                card_layout.addWidget(label)
-            layout.addWidget(card)
-
-    def _defense_action(self, layout, action):
-        priority = {'critical': 'Сначала', 'high': 'Важно', 'medium': 'Следующий шаг'}.get(action.get('priority'), '')
-        self._defense_card(layout, f"{priority} · {action.get('title', '')}", [
-            *self._evidence_lines(action.get('evidence')), action.get('problem'),
-            'Почему это важно: ' + str(action.get('whyItMatters') or ''),
-            'Что изменить: ' + str(action.get('action') or ''),
-            'Проверка результата: ' + str(action.get('successCriterion') or ''),
-        ], 'warning' if action.get('priority') == 'critical' else 'neutral')
-
-    def _populate_defense_page(self, key, layout):
-        data = self._data.get('defenseAnalysis') or {}
-        if not data:
-            layout.addWidget(make_label('Это отчёт предыдущей версии. Для подробного разбора защиты запустите новый анализ записи.', size=14, wrap=True))
-            return
-        if key == 'overview':
-            self._defense_card(layout, 'Как комиссия услышит этот доклад', [data.get('executiveSummary')], 'info')
-            self._defense_card(layout, 'Исследовательская линия', [data.get('researchStory')])
-            self._defense_card(layout, 'Готовность к следующей репетиции', [data.get('readinessSummary'), data.get('scoreNote')])
-            for action in data.get('priorityActions') or []:
-                self._defense_action(layout, action)
-            self._defense_card(layout, 'Что нужно дополнить', data.get('missingInformation'))
-            proof = data.get('provenance') or {}
-            calls = proof.get('calls') or []
-            self._defense_card(layout, 'Сведения об анализе', [
-                f"DeepSeek · {proof.get('configuredModel', '')} · {proof.get('pipelineVersion', '')}",
-                f"Этапов модели: {len(calls)} · Токенов: {proof.get('totalTokens', 0)} · Время: {proof.get('elapsedSec', '?')} с",
-                *data.get('limitations', []),
-            ])
-        elif key == 'structure':
-            for criterion in data.get('criteria') or []:
-                self._defense_card(layout, f"{criterion.get('title')} · {criterion.get('score')}/4", [
-                    criterion.get('reasoning'), *self._evidence_lines(criterion.get('evidence')),
-                    'Следующая правка: ' + str(criterion.get('nextStep') or ''),
-                ])
-            labels = {'present': 'Есть в записи', 'unclear': 'Нужно прояснить', 'missing': 'Не раскрыто в записи'}
-            for part in data.get('structure') or []:
-                self._defense_card(layout, part.get('title'), [labels.get(part.get('status')),
-                    part.get('diagnosis'), *self._evidence_lines(part.get('evidence')), part.get('improvement')])
-            for source in data.get('sources') or []:
-                self._defense_card(layout, source.get('title'), [source.get('principle'), source.get('url')])
-        elif key == 'delivery':
-            metrics = data.get('delivery') or {}
-            wpm = metrics.get('overallWpm')
-            duration = metrics.get('durationSec')
-            duration_text = f'{float(duration):.1f} с' if duration is not None else 'не измерена'
-            self._defense_card(layout, 'Измерения по записи', [
-                f"Распознано слов: {metrics.get('wordCount')} · Длительность: {duration_text}",
-                f"Средний темп: {wpm} слов/мин" if wpm is not None else 'Темп не измерен: нет достоверных таймингов.',
-                f"Регламент: {metrics.get('targetDurationSec')} с · Превышение: {metrics.get('overrunSec')} с",
-                metrics.get('measurementNote'), metrics.get('paceGuidance')], 'info')
-            for action in data.get('deliveryAdvice') or []:
-                self._defense_action(layout, action)
-            for window in metrics.get('windows') or []:
-                self._defense_card(layout, f"{float(window.get('startSec', 0)):.0f}–{float(window.get('endSec', 0)):.1f} с · {window.get('wpm')} слов/мин", [window.get('excerpt')])
-            for action in (data.get('coaching') or {}).get('pausePlan') or []:
-                self._defense_action(layout, action)
-            for sentence in metrics.get('longSentences') or []:
-                self._defense_card(layout, f"Длинная фраза · {sentence.get('wordCount')} слов", [sentence.get('text'), 'Проверьте на слух: нужны ли две фразы или смысловая пауза?'])
-        elif key == 'preparation':
-            coaching = data.get('coaching') or {}
-            self._defense_card(layout, 'Подготовка к защите', [coaching.get('rawText')])
-            for index, question in enumerate(coaching.get('questions') or [], 1):
-                self._defense_card(layout, f"Вопрос {index}: {question.get('question')}", [
-                    'Зачем спрашивают: ' + str(question.get('whyAsked') or ''),
-                    'Как построить ответ: ' + str(question.get('answerStrategy') or ''),
-                    'Подготовить: ' + str(question.get('needsPreparation') or '')])
-            for exercise in coaching.get('rehearsalPlan') or []:
-                self._defense_card(layout, f"{exercise.get('title')} · {exercise.get('minutes')} мин", [exercise.get('instruction'), 'Готово, если: ' + str(exercise.get('successCriterion') or '')], 'info')
-            self._defense_card(layout, 'Вариант вступления', [coaching.get('opening')])
-            self._defense_card(layout, 'Вариант завершения', [coaching.get('closing')])
-        elif key == 'edits':
-            for action in (data.get('rewrite') or {}).get('changes') or []:
-                self._defense_action(layout, action)
-        elif key == 'rewrite':
-            rewrite = data.get('rewrite') or {}
-            self._defense_card(layout, 'План следующего прогона', [
-                f"Объём: {rewrite.get('wordCount')} слов · Прогноз времени: {rewrite.get('estimatedDurationSec')} с",
-                rewrite.get('timingNote')], 'info')
-            for block in rewrite.get('blocks') or []:
-                self._defense_card(layout, block.get('label'), [block.get('text'), 'При репетиции: ' + str(block.get('deliveryNote') or '')])
-            self._defense_card(layout, 'Каких фактов не хватило для полной версии', rewrite.get('missingFacts'), 'warning')
-
-    def _populate_terminology_page(self):
-        layout = self._terminology_layout
-        data = self._data.get('terminology') or {}
-        layout.addWidget(make_label('Проверка научных терминов', size=20, weight=QFont.Bold, wrap=True))
-        layout.addWidget(make_label(
-            'Употребление терминов сверяется с определениями из заметок к выступлению. '
-            'Без опорного определения вывод модели требует проверки по научному источнику. '
-            'Учитывайте возможные ошибки распознавания аудио.',
-            size=13, color=C['slate_600'], wrap=True,
-        ))
-        items = data.get('items') or []
-        if not items:
-            message = ('Научные термины для проверки не выделены.' if data.get('available')
-                       else 'В этом отчёте проверка терминов отсутствует. Запустите новый анализ записи.')
-            layout.addWidget(make_label(message, size=14, color=C['slate_600'], wrap=True))
-            return
-        if data.get('summary'):
-            layout.addWidget(make_label(data['summary'], size=14, wrap=True))
-        labels = {'correct': 'Соответствует определению', 'incorrect': 'Есть расхождение',
-                  'needs_review': 'Требует проверки'}
-        for item in items:
-            status = labels.get(item.get('status'), 'Требует проверки')
-            details = [f"Статус: {status}"]
-            for key, label in (('quote', 'Фрагмент доклада'), ('definition', 'Определение / рабочее пояснение'),
-                               ('source', 'Основание'),
-                               ('explanation', 'Комментарий'), ('suggestion', 'Рекомендация')):
-                if item.get(key):
-                    details.append(f"{label}: {item[key]}")
-            tone = {'correct': 'success', 'incorrect': 'warning'}.get(item.get('status'), 'neutral')
-            layout.addWidget(self._make_section_card(item.get('term') or 'Термин', details, tone=tone))
-
-    def _populate_voice_analysis_page(self):
-        self._clear_layout(self._voice_analysis_layout)
-        voice = self._data.get('voiceAnalysis') or {}
-        if not voice or not voice.get('available'):
-            self._voice_analysis_layout.addWidget(
-                self._make_banner(
-                    'Голосовой анализ недоступен',
-                    str(voice.get('errorMessage') or 'Голосовой анализ временно недоступен.'),
-                    tone='warning',
-                )
-            )
-            return
-
-        score = self._score(voice.get('overallVoiceScore'))
-        comment = str(voice.get('shortComment') or '').strip()
-        self._voice_analysis_layout.addWidget(
-            self._make_banner(f'Оценка голоса: {score}/100', comment, tone='info')
-        )
-        self._voice_analysis_layout.addWidget(self._make_section_card('Как читать голосовые метрики', [
-            'Это приблизительные акустические индикаторы. Оценка уверенности не подтверждает психологическое состояние или готовность к защите.',
-            'Темп в голосовых фрагментах может отличаться от среднего темпа всей записи с паузами. Средний темп и регламент приведены во вкладке «Темп и ясность».'
-        ]))
-
-        strengths = [str(item).strip() for item in (voice.get('mainStrengths') or []) if str(item).strip()]
-        risks = [str(item).strip() for item in (voice.get('mainRisks') or []) if str(item).strip()]
-        if strengths:
-            self._voice_analysis_layout.addWidget(self._make_section_card('Сильные стороны голоса', strengths[:4], tone='success'))
-        if risks:
-            self._voice_analysis_layout.addWidget(self._make_section_card('Зоны внимания', risks[:4], tone='warning'))
-
-        metrics = [metric for metric in (voice.get('metrics') or []) if isinstance(metric, dict) and metric.get('available')]
-        for metric in metrics:
-            self._voice_analysis_layout.addWidget(self._make_voice_metric_card(metric))
-
-        issue_items = self._voice_issue_items(metrics)
-        if issue_items:
-            self._voice_analysis_layout.addWidget(
-                self._make_section_card('Проблемные фрагменты', issue_items[:8], tone='danger')
-            )
-
-    def _make_voice_metric_card(self, metric: dict):
-        card = self._make_panel(bg=C['white'], border=C['slate_200'], radius=16)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(18, 16, 18, 18)
-        layout.setSpacing(12)
-
-        head = QHBoxLayout()
-        head.setSpacing(10)
-        title = str(metric.get('title') or metric.get('id') or '').strip()
-        aggregate = metric.get('aggregate') or {}
-        head.addWidget(make_label(title, size=15, weight=QFont.Bold, color=C['slate_900']))
-        head.addStretch()
-        head.addWidget(make_label(self._voice_metric_label(metric), size=13, weight=QFont.DemiBold, color=C['indigo_600']))
-        layout.addLayout(head)
-        layout.addWidget(VoiceMetricChart(metric))
-
-        threshold = metric.get('optimalThreshold') if metric.get('optimalThreshold') is not None else metric.get('optimal_threshold')
-        band = str(aggregate.get('band') or '').strip()
-        caption = f'Порог: {self._format_voice_value(threshold, metric.get("unit"))}'
-        if band:
-            caption += f' / band: {band}'
-        layout.addWidget(make_label(caption, size=12, color=C['slate_500']))
-        return card
-
-    def _voice_issue_items(self, metrics: list[dict]) -> list[str]:
-        items = []
-        for metric in metrics:
-            threshold = self._as_float(metric.get('optimalThreshold') if metric.get('optimalThreshold') is not None else metric.get('optimal_threshold'))
-            if threshold is None:
-                continue
-            higher_is_better = bool(metric.get('higherIsBetter', metric.get('higher_is_better', True)))
-            for point in metric.get('series') or []:
-                value = self._as_float(point.get('value'))
-                if value is None:
-                    continue
-                risky = value < threshold if higher_is_better else value > threshold
-                if risky:
-                    time_sec = self._as_float(point.get('timeSec') if point.get('timeSec') is not None else point.get('time_sec')) or 0
-                    title = str(metric.get('title') or metric.get('id') or '').strip()
-                    items.append(f'{title}: {self._format_time_sec(time_sec)} ({self._format_voice_value(value, metric.get("unit"))})')
-        return items
-
-    def _voice_metric_label(self, metric: dict) -> str:
-        aggregate = metric.get('aggregate') or {}
-        return self._format_voice_value(aggregate.get('mean'), metric.get('unit'))
-
-    @staticmethod
-    def _format_voice_value(value, unit) -> str:
-        value = PitchReportWidget._as_float(value)
-        if value is None:
-            return 'n/a'
-        if unit == 'score':
-            return f'{round(value * 100)}%'
-        if unit == 'wpm':
-            return f'{round(value)} wpm'
-        if unit == 'sec':
-            return f'{value:.1f} sec'
-        return f'{value:.2f}'
-
-    @staticmethod
-    def _format_time_sec(value) -> str:
-        seconds = max(0, int(round(value or 0)))
-        return f'{seconds // 60}:{seconds % 60:02d}'
-
-    @staticmethod
-    def _as_float(value):
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return None
-
-    @staticmethod
-    def _score(value) -> int:
-        try:
-            return max(0, min(int(value), 100))
-        except (TypeError, ValueError):
-            return 0
-
-
-# ── Upload drop zone ───────────────────────────────────────────────────────────
 
 class UploadZone(QFrame):
     file_selected = pyqtSignal(str)
@@ -1487,10 +388,10 @@ class UploadZone(QFrame):
         """)
         lay.addWidget(icon_box, 0, Qt.AlignCenter)
 
-        lay.addWidget(make_label('Загрузите аудио выступления', size=17,
+        lay.addWidget(make_label('Загрузите запись выступления', size=17,
                                  weight=QFont.DemiBold, color=C['slate_900'],
                                  align=Qt.AlignHCenter))
-        lay.addWidget(make_label('Перетащите аудиофайл сюда или нажмите, чтобы выбрать его',
+        lay.addWidget(make_label('Перетащите аудио или видео сюда или выберите файл',
                                  size=14, color=C['slate_600'], align=Qt.AlignHCenter))
 
         btn = QPushButton('⬆  Выбрать файл')
@@ -1501,12 +402,12 @@ class UploadZone(QFrame):
         btn.clicked.connect(self._open_dialog)
         lay.addWidget(btn, 0, Qt.AlignCenter)
 
-        lay.addWidget(make_label('Поддерживаются MP3, WAV, M4A, MP4  •  Максимальный размер: 100 МБ',
+        lay.addWidget(make_label('Аудио и видео · MP3, WAV, M4A, MP4, MOV, WEBM · До 100 МБ',
                                  size=12, color=C['slate_500'], align=Qt.AlignHCenter))
     def _open_dialog(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, 'Выберите аудиофайл', '',
-            'Аудиофайлы (*.mp3 *.wav *.m4a *.mp4);;Все файлы (*)'
+            self, 'Выберите запись выступления', '',
+            'Аудио и видео (*.mp3 *.wav *.m4a *.mp4 *.aac *.flac *.ogg *.opus *.webm *.mov *.mkv *.avi);;Все файлы (*)'
         )
         if path:
             self.file_selected.emit(path)
@@ -2033,10 +934,10 @@ class RehearsalChatPage(QWidget):
                         self._upload_id = pending_upload_id
                         self._job_id = None
                         self._start_processing()
-                        self._show_waiting_status('Аудио сохранено',
+                        self._show_waiting_status('Запись сохранена',
                             'Анализ этой записи еще не запущен. Можно повторить запуск без загрузки нового файла.')
                     else:
-                        self._add_ai_message('Аудио загружено. Анализ этой записи не запускался.')
+                        self._add_ai_message('Запись загружена. Анализ этой записи не запускался.')
                     continue
 
                 state = str(job.get('status', '')).upper()
@@ -2259,7 +1160,7 @@ class RehearsalChatPage(QWidget):
 
         ext = os.path.splitext(path)[1].lower()
         if ext not in ALLOWED_AUDIO_EXTENSIONS:
-            show_toast(self, 'Загрузите корректный аудиофайл (MP3, WAV, M4A, MP4)', 'error')
+            show_toast(self, 'Выберите аудио или видео выступления', 'error')
             return
 
         size = os.path.getsize(path)
@@ -2415,7 +1316,7 @@ class RehearsalChatPage(QWidget):
         """)
         ai_row.addWidget(ai_icon, 0, Qt.AlignTop)
         ai_row.addWidget(ChatBubbleAI(
-            'Аудио сохранено. Проверяем состояние задачи анализа.'
+            'Запись сохранена. Проверяем состояние задачи анализа.'
         ))
         ai_row.addStretch()
         ai_w = QWidget()
@@ -2450,7 +1351,7 @@ class RehearsalChatPage(QWidget):
                                     align=Qt.AlignHCenter, wrap=True)
         pc_lay.addWidget(self._proc_title)
         self._proc_detail = make_label(
-            'Аудио сохранено на сервере.',
+            'Запись сохранена на сервере.',
             size=14, color=C['slate_600'], wrap=True, align=Qt.AlignHCenter
         )
         self._proc_detail.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
@@ -2486,7 +1387,7 @@ class RehearsalChatPage(QWidget):
         if state in ('QUEUED', 'PENDING', 'CREATED'):
             self._spin_timer.stop()
             self._spin_lbl.setPixmap(self.style().standardIcon(QStyle.SP_MessageBoxInformation).pixmap(32, 32))
-            self._proc_detail.setText('Аудио сохранено. Задача ожидает запуска обработчика.')
+            self._proc_detail.setText('Запись сохранена. Задача ожидает запуска обработчика.')
             if not self._queue_wait_timer.isActive():
                 self._queue_wait_timer.start()
         else:
@@ -2501,7 +1402,7 @@ class RehearsalChatPage(QWidget):
         if self._state != 'processing' or getattr(self, '_proc_card', None) is None:
             return
         self._show_waiting_status('Обработка пока не началась',
-            'Аудио сохранено, задача остается в очереди. '
+            'Запись сохранена, задача остается в очереди. '
             'Сервер еще не начал обработку. Можно вернуться к записи позже.')
 
     def _show_waiting_status(self, title: str, message: str):
@@ -2514,7 +1415,7 @@ class RehearsalChatPage(QWidget):
         self._spin_lbl.setPixmap(self.style().standardIcon(QStyle.SP_MessageBoxInformation).pixmap(32, 32))
         self._set_state('waiting')
         self._proc_title.setText(title)
-        self._proc_detail.setText(message or 'Аудио сохранено. Повторите запуск анализа позже.')
+        self._proc_detail.setText(message or 'Запись сохранена. Повторите запуск анализа позже.')
         self._proc_retry_button.setText('Проверить статус' if self._job_id else 'Повторить запуск')
         self._proc_retry_button.show()
 
@@ -2596,7 +1497,7 @@ class RehearsalChatPage(QWidget):
             )
 
     def _report_loaded(self, report: dict):
-        if not report or not (report.get('defenseAnalysis') or report.get('strengths')
+        if not report or not (report.get('modelOutput') or report.get('defenseAnalysis') or report.get('strengths')
                               or (report.get('nextVersion') or {}).get('fullText')):
             self._pipeline_failed('Сервер вернул пустой отчёт. Обновите сервис текстового анализа и повторите обработку записи.')
             return
@@ -2662,7 +1563,6 @@ class RehearsalChatPage(QWidget):
     # ── Existing rehearsal ─────────────────────────────────────────
     def _load_existing(self, rehearsal: dict):
         self._show_empty_state()
-        self._add_ai_message('Для этого выступления ещё нет доступного отчёта. Загрузите запись для настоящего анализа.')
 
     # ── Helpers ────────────────────────────────────────────────────
     @staticmethod
@@ -2689,6 +1589,7 @@ class RehearsalChatPage(QWidget):
             voice_analysis=report.get('voiceAnalysis') or {},
             terminology=report.get('terminology') or {},
             defense_analysis=report.get('defenseAnalysis') or {},
+            model_output=report.get('modelOutput'),
         )
 
     def _build_report_payload(
@@ -2707,6 +1608,7 @@ class RehearsalChatPage(QWidget):
         voice_analysis: dict | None = None,
         terminology: dict | None = None,
         defense_analysis: dict | None = None,
+        model_output=None,
     ) -> dict:
         strengths = [str(item).strip() for item in (strengths or []) if str(item).strip()]
         blockers = [str(item).strip() for item in (blockers or []) if str(item).strip()]
@@ -2718,19 +1620,17 @@ class RehearsalChatPage(QWidget):
             'reportTitle': 'Разбор научного доклада',
             'reportSubtitle': '\u0427\u0442\u043e \u0438\u0441\u043f\u0440\u0430\u0432\u0438\u0442\u044c \u043f\u0435\u0440\u0435\u0434 \u0441\u043b\u0435\u0434\u0443\u044e\u0449\u0438\u043c \u0432\u044b\u0441\u0442\u0443\u043f\u043b\u0435\u043d\u0438\u0435\u043c',
             'context': {},
-            'strengths': strengths[:4],
-            'blockers': blockers[:4],
-            'nextVersionChanges': next_version_changes[:5],
+            'strengths': strengths,
+            'blockers': blockers,
+            'nextVersionChanges': next_version_changes,
             'nextVersion': self._map_next_version(next_version),
-            'recommendationsSummary': recommendations_summary[:7] or recommendations[:7],
+            'recommendationsSummary': recommendations_summary or recommendations,
             'recommendations': self._map_recommendation_details(recommendation_details),
             'voiceAnalysis': voice_analysis or {},
             'terminology': terminology or {},
             'defenseAnalysis': defense_analysis or {},
+            'modelOutput': model_output,
         }
-        report_data['statusPill'] = self._report_status_label(score)
-        report_data['statusSummary'] = self._report_status_summary(score, strengths, blockers)
-
         context = dict(report_data.get('context') or {})
         session = self._session or self._config.get('session') or {}
         analysis_meta = analysis_meta or {}
@@ -2744,37 +1644,6 @@ class RehearsalChatPage(QWidget):
 
         report_data['context'] = context
         return report_data
-
-    @staticmethod
-    def _report_status_label(score: int) -> str:
-        if score >= 90:
-            return 'Готово к финальному прогону'
-        if score >= 75:
-            return 'Близко к готовому'
-        return 'Нужна одна сильная итерация правок'
-
-    def _report_status_summary(self, score: int, strengths: list[str], blockers: list[str]) -> str:
-        if score >= 90:
-            return (
-                'Версия уже звучит собранно и уверенно. Следующий шаг — полировка формулировок '
-                'и более точная подача ключевых тезисов.'
-            )
-        if score >= 75:
-            if blockers:
-                return (
-                    'Основа уже сильная, но есть несколько мест, которые еще тормозят убедительность. '
-                    f'В первую очередь стоит добить: {blockers[0]}'
-                )
-            return 'Основа уже сильная, но для следующей версии все еще нужна точечная редактура структуры и подачи.'
-        if strengths:
-            return (
-                'В материале уже есть рабочая база, но текущая версия пока не держит одну собранную линию. '
-                f'Сохраняем сильную сторону: {strengths[0]}'
-            )
-        return (
-            'Доклад уже содержит полезный материал, но пока не собран в одну убедительную историю. '
-            'Следующая итерация должна сократить лишнее и усилить структуру.'
-        )
 
     @staticmethod
     def _report_duration_label(report: dict) -> str:
@@ -2798,24 +1667,6 @@ class RehearsalChatPage(QWidget):
         return ''
 
     @staticmethod
-    def _build_recommendation_cards(blockers: list[str], recommendations: list[str]) -> list[dict]:
-        sections = ['Структура', 'Аргумент', 'Подача', 'Финал']
-        cards = []
-        for index, recommendation in enumerate(recommendations[:4]):
-            blocker = blockers[index] if index < len(blockers) else 'Текущая формулировка звучит слабее и требует уточнения.'
-            cards.append({
-                'id': f'generated-{index + 1}',
-                'section': sections[index] if index < len(sections) else f'Рекомендация {index + 1}',
-                'before': blocker,
-                'after': recommendation,
-                'whyOldWasWeaker': 'Текущая версия создает лишнюю когнитивную нагрузку и замедляет понимание сути.',
-                'whyNewIsBetter': 'Новая формулировка быстрее доводит до ключевого вывода и усиливает ощущение контроля.',
-                'whatAudienceUnderstands': 'Главную мысль быстрее, с меньшим количеством лишних допущений.',
-                'whatAudienceFeels': 'Больше уверенности в спикере и в логике самого питча.',
-            })
-        return cards
-
-    @staticmethod
     def _map_next_version(next_version: dict | None) -> dict:
         next_version = next_version or {}
         blocks = []
@@ -2831,7 +1682,7 @@ class RehearsalChatPage(QWidget):
                     'content': content,
                 })
         return {
-            'title': str(next_version.get('title') or 'Следующая версия доклада').strip() or 'Следующая версия доклада',
+            'title': str(next_version.get('title') or '').strip(),
             'fullText': str(next_version.get('fullText') or next_version.get('full_text') or '').strip(),
             'blocks': blocks,
             'note': str(next_version.get('note') or '').strip(),
@@ -2848,7 +1699,7 @@ class RehearsalChatPage(QWidget):
                 audience_effect = {}
             cards.append({
                 'id': f'real-{index + 1}',
-                'section': str(change.get('title') or f'Ð ÐµÐºÐ¾Ð¼ÐµÐ½Ð´Ð°Ñ†Ð¸Ñ {index + 1}').strip(),
+                'section': str(change.get('title') or '').strip(),
                 'before': str(change.get('before') or '').strip(),
                 'after': str(change.get('after') or '').strip(),
                 'whyOldWasWeaker': str(change.get('whyBeforeWeaker') or '').strip(),

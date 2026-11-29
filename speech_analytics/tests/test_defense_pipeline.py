@@ -105,6 +105,13 @@ class DefensePipelineTests(unittest.TestCase):
         self.assertEqual(len(provider.calls), 3)
         self.assertIsNone(response.json()['report']['defense']['scores']['overall'])
 
+    def test_original_model_fields_are_saved_without_display_defaults(self):
+        replies = outputs()
+        replies[0]['additionalObservation'] = 'Нестандартное наблюдение, которое нельзя потерять.'
+        expected = copy.deepcopy(dict(zip(('diagnosis', 'coaching', 'rewrite'), replies)))
+        result = DefenseWorkflow(Provider(replies)).run(app.ReportRequest(**self.payload()))
+        self.assertEqual(result['report']['defense']['modelOutput'], expected)
+
     def test_model_quotes_are_delivered_without_cross_check_or_repair(self):
         replies = outputs()
         quote = 'Формулировка из ответа DeepSeek.'

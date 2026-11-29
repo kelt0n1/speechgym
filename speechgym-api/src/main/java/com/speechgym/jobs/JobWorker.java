@@ -159,19 +159,24 @@ public class JobWorker {
             throw new IllegalStateException("Audio upload is missing in object storage.");
         }
         log.info("Submitting uploadId={} jobId={} to ASR service", upload.getId(), job.getId());
-        AsrTranscription transcription = asrClient.transcribe(
-            upload.getOriginalFilename(),
-            upload.getContentType(),
-            storedAudio.content()
-        );
+        AsrTranscription transcription;
+        Map<String, Object> inputMetadata = new java.util.LinkedHashMap<>();
+        inputMetadata.put("stage", "ASR");
+        inputMetadata.put("uploadId", upload.getId());
+        try {
+            transcription = asrClient.transcribe(upload.getOriginalFilename(), upload.getContentType(), storedAudio.content());
+        }
+        catch (Exception exception) {
+            // The model can still answer using the session context; do not invent a transcript.
+            transcription = new AsrTranscription("", 0.0d, "und", 0.0d, List.of());
+            inputMetadata.put("inputIssue", safeErrorMessage(exception));
+            log.warn("ASR unavailable for jobId={}; continuing with file/session context", job.getId());
+        }
+        inputMetadata.put("language", transcription.language() == null ? "und" : transcription.language());
         byte[] transcript = jsonBytes(transcription);
-        ArtifactEntity asrArtifact = artifactService.storeArtifact(job, ArtifactType.ASR_TRANSCRIPT_JSON, "application/json", transcript, Map.of(
-            "stage", "ASR",
-            "uploadId", upload.getId(),
-            "language", transcription.language()
-        ));
+        ArtifactEntity asrArtifact = artifactService.storeArtifact(job, ArtifactType.ASR_TRANSCRIPT_JSON, "application/json", transcript, inputMetadata);
         jobService.markStageCompleted(job.getId(), JobStatus.RUNNING_ASR, 30, "ASR stage completed.", Map.of(
-            "language", transcription.language(),
+            "language", transcription.language() == null ? "und" : transcription.language(),
             "segments", transcription.segments().size()
         ));
         jobPublisher.publishPostAsr(new PostAsrJobMessage(
@@ -194,12 +199,18 @@ public class JobWorker {
         Map<String, Object> whisperJson = objectMapper.convertValue(transcription, MAP_TYPE);
         String pitchType = resolvePitchType(job);
         int targetDurationSec = resolveTargetDurationSec(job, session, transcription);
-        String notes = resolveAnalysisNotes(job, session);
+        String notes = resolveAnalysisNotes(job, session)
+            + "\nФайл выступления: " + upload.getOriginalFilename() + ". Тип: " + upload.getContentType();
+        if (asrArtifact.getMetadataJson() != null && asrArtifact.getMetadataJson().get("inputIssue") != null) {
+            notes += "\nРаспознавание речи недоступно: " + asrArtifact.getMetadataJson().get("inputIssue")
+                + ". Не приписывай пользователю непрозвучавшую речь. Дай полезный ответ по доступному контексту.";
+        }
+        final String analysisNotes = notes;
 
         JobEntity baseJob = job;
         jobService.markStage(message.jobId(), JobStatus.RUNNING_NLP, 45, "NLP stage started.");
         CompletableFuture<ReportAnalysisResponse> nlpFuture = CompletableFuture.supplyAsync(
-            () -> runNlpStage(baseJob, whisperJson, pitchType, targetDurationSec, notes),
+            () -> runNlpStage(baseJob, whisperJson, pitchType, targetDurationSec, analysisNotes),
             analysisExecutor
         );
 

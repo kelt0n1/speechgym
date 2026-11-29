@@ -28,6 +28,7 @@ public record ReportSummaryResponse(
     VoiceAnalysisReportResponse voiceAnalysis,
     Terminology terminology,
     Map<String, Object> defenseAnalysis,
+    Object modelOutput,
     Instant createdAt
 ) {
     public ReportSummaryResponse {

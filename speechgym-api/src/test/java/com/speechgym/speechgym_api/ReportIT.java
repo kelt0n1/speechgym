@@ -151,11 +151,16 @@ class ReportIT extends AbstractIntegrationTest {
         report.setRecommendations(List.of("Pause before key points"));
         report = reportRepository.save(report);
 
-        mockMvc.perform(get("/api/v1/reports/{reportId}/pdf", report.getId())
+        byte[] regenerated = mockMvc.perform(get("/api/v1/reports/{reportId}/pdf", report.getId())
                 .header("Authorization", "Bearer " + ownerToken))
             .andExpect(status().isOk())
             .andExpect(content().contentType(MediaType.APPLICATION_PDF))
-            .andExpect(content().bytes(pdfContent));
+            .andReturn().getResponse().getContentAsByteArray();
+        try (var pdf = org.apache.pdfbox.Loader.loadPDF(regenerated)) {
+            org.assertj.core.api.Assertions.assertThat(new org.apache.pdfbox.text.PDFTextStripper().getText(pdf))
+                .contains("Новый полный текст", "Clear opening", "Собрать более сильное начало")
+                .doesNotContain("Запустите новый анализ", "Это отчёт предыдущей версии");
+        }
         mockMvc.perform(get("/api/v1/reports/{reportId}/pdf", report.getId())
                 .header("Authorization", "Bearer " + otherToken))
             .andExpect(status().isNotFound());

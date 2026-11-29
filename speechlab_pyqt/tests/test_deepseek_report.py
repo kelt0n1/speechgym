@@ -29,6 +29,8 @@ class DeepSeekReportTests(unittest.TestCase):
         data = json.loads(Path(os.environ['SPEECHGYM_REPORT_FIXTURE']).read_text(encoding='utf-8'))
         text = 'Объясните личный вклад, затем отрепетируйте ответы комиссии.'
         data['defenseAnalysis']['coaching'] = {'rawText': text}
+        if isinstance(data.get('modelOutput'), dict):
+            data['modelOutput']['coaching'] = {'rawText': text}
         page = RehearsalChatPage()
         try:
             page._clear_inner_layout()
@@ -63,6 +65,7 @@ class DeepSeekReportTests(unittest.TestCase):
             self.assertEqual(len(report._data["recommendations"]), len(data["recommendationDetails"]))
             self.assertEqual(page._report_id, data["reportId"])
             self.assertFalse(page._queue_wait_timer.isActive())
+            visible_text = []
             for width in (1280, 800):
                 page.resize(width, 900)
                 page.show()
@@ -71,11 +74,24 @@ class DeepSeekReportTests(unittest.TestCase):
                     self.app.processEvents()
                     self.assertEqual(report._active_tab, key)
                     self.assertTrue(report._active_page.isVisible())
+                    visible_text.extend(label.text() for label in report._active_page.findChildren(QLabel))
                     for paragraph in report._active_page.findChildren(DefenseParagraph):
                         self.assertGreaterEqual(paragraph.height(), paragraph.heightForWidth(paragraph.width()))
                     if report._data.get('defenseAnalysis'):
                         self.assertLess(report._report_header.height(), 420)
                     self.assertTrue(page.grab().save(str(path.with_name(f"deepseek_ui_{width}_{key}.png"))))
+            def strings(value):
+                if isinstance(value, dict):
+                    for child in value.values():
+                        yield from strings(child)
+                elif isinstance(value, list):
+                    for child in value:
+                        yield from strings(child)
+                elif isinstance(value, str) and len(value) >= 30:
+                    yield value
+            rendered = '\n'.join(visible_text)
+            for text in strings(data.get('modelOutput', {})):
+                self.assertIn(text, rendered)
         finally:
             page._reset_all()
             page.close()

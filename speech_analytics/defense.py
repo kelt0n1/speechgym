@@ -5,6 +5,7 @@ UI and PDF and delivered without content gates.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 import math
 import re
@@ -48,10 +49,6 @@ def words(text):
     return re.findall(r"[\w]+(?:[-’'][\w]+)*", str(text), re.UNICODE)
 
 
-def term_key(text):
-    return " ".join(re.findall(r"\w+", str(text).casefold().replace("ё", "е")))
-
-
 def glossary_references(notes):
     """Expose explicit 'term: definition + source' lines without inventing sources."""
     refs = []
@@ -61,18 +58,6 @@ def glossary_references(notes):
         if match and re.search(r"источник|source|https?://", match[2], re.I):
             refs.append({"term": match[1].strip(), "referenceQuote": line})
     return refs[:60]
-
-
-def matching_reference(term, refs):
-    key = term_key(term)
-    exact = [r for r in refs if term_key(r["term"]) == key]
-    if exact:
-        return exact[0] if len(exact) == 1 else None
-    if len(key.split()) < 2:
-        return None
-    candidates = [r for r in refs if f" {key} " in f" {term_key(r['term'])} "
-                  or f" {term_key(r['term'])} " in f" {key} "]
-    return candidates[0] if len(candidates) == 1 else None
 
 
 class PromptSchema(BaseModel):
@@ -182,6 +167,9 @@ SYSTEM = """Ты — научный редактор и тренер защит�
 формулы, числа, единицы, причинные оговорки; объясняй необходимые понятия при первом упоминании.
 Не выдумывай эксперименты, публикации, данные, результаты, научную новизну или ссылки.
 Не гарантируй оценку комиссии. Критика относится к записанному докладу, не к качеству всей ВКР.
+Если речь не распознана или материал короткий, всё равно дай содержательный ответ по доступному
+контексту: что можно улучшить и как подготовить следующий прогон. Не выдумывай содержание файла
+и не принимай техническую ошибку распознавания за плохое выступление.
 Все evidence — короткая ТОЧНАЯ цитата из ОДНОГО сегмента и его segmentId, без многоточий,
 перефразирования и добавленных слов. Если раздел отсутствует — объясни отсутствие, evidence=[].
 Рекомендации должны включать что изменить, почему и наблюдаемый критерий результата.
@@ -378,11 +366,13 @@ def format_for_display(content, model):
 class DefenseWorkflow:
     def __init__(self, client):
         self.client = client
+        self.model_output = {}
 
     def _stage(self, name, schema, instruction, payload, segments):
         content = self.client.chat_json(SYSTEM + "\n" + instruction, {
             **payload, "outputSchema": schema.model_json_schema(),
         }, stage=name)
+        self.model_output[name] = deepcopy(content)
         if content.get("unstructuredText"):
             text = content["unstructuredText"]
             if name == "diagnosis":
@@ -424,13 +414,10 @@ class DefenseWorkflow:
         terms = []
         for t in diagnosis["terminology"]:
             reference = norm(t["referenceQuote"])
-            supplied = matching_reference(t["term"], references)
-            if not reference and supplied:
-                reference = supplied["referenceQuote"]
             status = {"meaning_error": "incorrect", "consistent": "correct"}.get(t["issue"], "needs_review")
             terms.append({"term": t["term"], "quote": t["quote"]["quote"], "status": status,
-                          "definition": reference or t["definition"], "referenceQuote": reference,
-                          "source": "Опорное определение в разборе DeepSeek" if reference else "Контекстная оценка DeepSeek; определение требует научного источника",
+                          "definition": t["definition"], "referenceQuote": reference,
+                          "source": t.get("source", ""),
                           "explanation": t["explanation"], "suggestion": t["suggestion"],
                           "issue": t["issue"], "evidence": t["quote"]})
         terminology = {"available": True, "summary": diagnosis["terminologySummary"], "items": terms}
@@ -441,22 +428,18 @@ class DefenseWorkflow:
                       "generatedAt": datetime.now(timezone.utc).isoformat(), "elapsedSec": round(time.monotonic() - started, 2),
                       "transcriptSha256": hashlib.sha256(transcript.encode()).hexdigest(),
                       "calls": calls, "totalTokens": sum(c.get("totalTokens", 0) for c in calls)}
-        defense = {"schemaVersion": VERSION, **diagnosis, "delivery": metrics,
+        defense = {"schemaVersion": VERSION, **diagnosis, "delivery": metrics, "modelOutput": self.model_output,
                    "coaching": coaching, "rewrite": {**rewrite, "wordCount": len(words(full_text)),
                    "estimatedDurationSec": round(len(words(full_text)) * 60 / planning_rate),
-                   "timingNote": ("Прогноз по измеренному среднему темпу вашей записи, включая паузы; проверьте реальной репетицией."
-                                  if observed_rate else "Тайминги отсутствуют: прогноз использует допущение 130 слов/мин. Проверьте реальной репетицией.")},
-                   "sources": SOURCES, "provenance": provenance,
+                   "timingNote": rewrite.get("timingNote", "")},
+                   "provenance": provenance,
                    "scores": {"overall": score, **scores},
-                   "scoreNote": "Диагностическая оценка произнесённого доклада по рубрике 0–4, приведённая к 100. Не прогноз оценки ГЭК и не объективная оценка всей ВКР.",
-                   "limitations": ["Слайды, поведение перед комиссией и качество текста ВКР не оценивались.",
-                                   "Выводы зависят от полноты записи и точности ASR. Проверьте цитаты и научные обозначения.",
-                                   "Определения без источника — рабочие пояснения модели, а не подтверждённые научные определения."]}
+                   "scoreNote": diagnosis.get("scoreNote", ""), "limitations": diagnosis.get("limitations", [])}
         changes = []
         for action in rewrite["changes"]:
-            changes.append({"title": action["title"], "before": " ".join(e["quote"] for e in action["evidence"]) or "В записи не раскрыто",
+            changes.append({"title": action["title"], "before": " ".join(e["quote"] for e in action["evidence"]),
                             "after": action["action"], "why_before_weaker": action["problem"], "why_after_better": action["whyItMatters"],
-                            "audience_effect": {"understands_better": action["successCriterion"], "feels_more": "Яснее прослеживается логика исследования."}})
+                            "audience_effect": {"understands_better": action["successCriterion"], "feels_more": action.get("audienceEffect", "")}})
         duration = metrics["durationSec"]
         return {"report": {"passport_pitch": {"strengths": diagnosis["strengths"],
                  "blockers": [a["problem"] for a in diagnosis["priorityActions"]],

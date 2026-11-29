@@ -119,6 +119,7 @@ services:
       SPRING_RABBITMQ_PASSWORD: speechgym
       SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP: ${ANALYSIS_WORKERS_ENABLED:-false}
       APP_ASR_BASE_URL: http://asr-service:8000
+      APP_ASR_MAX_ATTEMPTS: 1
       APP_REPORT_BASE_URL: http://speechgym-report-service:8000
       APP_VOICE_ANALYZER_BASE_URL: http://voice-analyzer:8000
       APP_VOICE_ANALYZER_READ_TIMEOUT: PT4M

@@ -41,8 +41,8 @@ class PdfReportGeneratorTest {
         try (PDDocument document = Loader.loadPDF(path.toFile())) {
             String text = new PDFTextStripper().getText(document);
             assertThat(document.getNumberOfPages()).isGreaterThan(3);
-            assertThat(text).contains("Разбор защиты", "Структура и доказательства", "Темп и ясность речи",
-                "Научные термины", "Вопросы комиссии", "План репетиции", "Следующая версия доклада", "DeepSeek");
+            assertThat(text).contains("Разбор", "Критерии", "Темп и ясность речи",
+                "Научные термины", "Вопросы комиссии", "План репетиции", "Следующая версия", "DeepSeek");
             assertThat(text.length()).isGreaterThan(10000);
             PDFRenderer renderer = new PDFRenderer(document);
             ImageIO.write(renderer.renderImageWithDPI(0, 110), "PNG", path.resolveSibling("pdf-first-page.png").toFile());
@@ -70,7 +70,8 @@ class PdfReportGeneratorTest {
             80, 80, 140, 0, 80, 80, "steady", List.of(), List.of(), List.of());
         try (PDDocument document = Loader.loadPDF(generator.generate("Защита НИР", result, analysis))) {
             String text = new PDFTextStripper().getText(document);
-            assertThat(text).contains("SpeechThesis", "Проверка научных терминов", "Корреляция", "Есть расхождение", "Уточните вывод.");
+            assertThat(text).contains("SpeechThesis", "Научные термины", "Корреляция", "Есть расхождение", "Уточните вывод.");
+            assertThat(text).doesNotContain("Запустите новый анализ", "проверка терминов отсутствует");
         }
     }
 

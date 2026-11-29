@@ -87,6 +87,36 @@ class JobWorkerTest {
     private PdfReportGenerator pdfReportGenerator;
 
     @Test
+    void videoWithoutRecognizableAudioStillProceedsToDeepSeek() throws Exception {
+        UUID jobId = UUID.randomUUID(), uploadId = UUID.randomUUID(), artifactId = UUID.randomUUID();
+        JobEntity job = new JobEntity();
+        ReflectionTestUtils.setField(job, "id", jobId);
+        job.setUserId(UUID.randomUUID()); job.setSessionId(UUID.randomUUID()); job.setUploadId(uploadId);
+        UploadEntity upload = new UploadEntity();
+        ReflectionTestUtils.setField(upload, "id", uploadId);
+        upload.setOriginalFilename("silent-video.mp4"); upload.setContentType("video/mp4");
+        upload.setBucketName("uploads"); upload.setObjectKey("video");
+        ArtifactEntity artifact = new ArtifactEntity();
+        ReflectionTestUtils.setField(artifact, "id", artifactId);
+        when(jobService.markStage(eq(jobId), eq(JobStatus.RUNNING_ASR), eq(15), any())).thenReturn(job);
+        when(uploadService.getUploadForWorker(uploadId)).thenReturn(upload);
+        when(storageService.getObject("uploads", "video")).thenReturn(new StoredObject(new byte[]{1}, "video/mp4", 1));
+        when(asrClient.transcribe(any(), any(), any())).thenThrow(new IllegalStateException("No audio stream"));
+        when(artifactService.storeArtifact(eq(job), eq(ArtifactType.ASR_TRANSCRIPT_JSON), any(), any(), any())).thenReturn(artifact);
+        JobWorker worker = new JobWorker(jobService, uploadService, storageService, asrClient, speechReportClient,
+            voiceAnalysisClient, artifactService, artifactRepository, jobPublisher, reportRepository, sessionRepository,
+            pdfReportGenerator, new ObjectMapper(), Runnable::run);
+        worker.consume(new ProcessJobMessage(jobId, job.getUserId(), job.getSessionId(), uploadId));
+        verify(jobPublisher).publishPostAsr(new PostAsrJobMessage(jobId, job.getUserId(), job.getSessionId(), uploadId, artifactId));
+        verify(jobService, never()).markFailed(any(), any(), any());
+        ArgumentCaptor<byte[]> content = ArgumentCaptor.forClass(byte[].class);
+        ArgumentCaptor<Map<String, Object>> meta = ArgumentCaptor.forClass(Map.class);
+        verify(artifactService).storeArtifact(eq(job), eq(ArtifactType.ASR_TRANSCRIPT_JSON), any(), content.capture(), meta.capture());
+        assertThat(new ObjectMapper().readTree(content.getValue()).get("text").asText()).isEmpty();
+        assertThat(meta.getValue()).containsEntry("inputIssue", "No audio stream");
+    }
+
+    @Test
     void nlpFailureIsReportedImmediatelyAndLateVoiceCannotRestoreRunningStatus() throws Exception {
         UUID jobId = UUID.randomUUID();
         UUID sessionId = UUID.randomUUID();

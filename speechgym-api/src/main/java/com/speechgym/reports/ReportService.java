@@ -35,19 +35,22 @@ public class ReportService {
     private final StorageService storageService;
     private final SessionService sessionService;
     private final ObjectMapper objectMapper;
+    private final PdfReportGenerator pdfReportGenerator;
 
     public ReportService(
         ReportRepository reportRepository,
         ArtifactRepository artifactRepository,
         StorageService storageService,
         SessionService sessionService,
-        ObjectMapper objectMapper
+        ObjectMapper objectMapper,
+        PdfReportGenerator pdfReportGenerator
     ) {
         this.reportRepository = reportRepository;
         this.artifactRepository = artifactRepository;
         this.storageService = storageService;
         this.sessionService = sessionService;
         this.objectMapper = objectMapper;
+        this.pdfReportGenerator = pdfReportGenerator;
     }
 
     @Transactional(readOnly = true)
@@ -67,21 +70,31 @@ public class ReportService {
     @Transactional(readOnly = true)
     public ResponseEntity<byte[]> downloadPdf(UUID userId, UUID reportId) {
         ReportEntity report = requireOwnedReport(userId, reportId);
-        ArtifactEntity artifact = artifactRepository.findByIdAndUserId(report.getPdfArtifactId(), userId)
-            .orElseThrow(() -> new ResourceNotFoundException("Report PDF was not found."));
-        StoredObject storedObject = storageService.getObject(artifact.getBucketName(), artifact.getObjectKey());
+        StoredAnalysis stored = loadDetailedAnalysis(userId, report.getJobId())
+            .orElseGet(() -> new StoredAnalysis(new ReportAnalysisResponse(null, null), entityModelContent(report)));
+        ReportAnalysisResponse.ReportPayload payload = stored.analysis().report();
+        Map<String, Object> defense = new java.util.LinkedHashMap<>(payload.defense());
+        defense.put("modelOutput", stored.output());
+        ReportAnalysisResponse analysis = new ReportAnalysisResponse(new ReportAnalysisResponse.ReportPayload(
+            payload.passportPitch(), payload.nextPitch(), payload.recommendations(), payload.terminology(), defense), stored.analysis().meta());
+        ReportGenerationResult result = new ReportGenerationResult(report.getOverallScore(), report.getClarity(),
+            report.getPaceWpm(), report.getFillerWordsCount(), report.getConfidence(), report.getStructureScore(),
+            report.getEmotionalTone(), report.getStrengths(), report.getImprovements(), report.getRecommendations());
+        byte[] pdf = pdfReportGenerator.generate("", result, analysis,
+            loadVoiceAnalysis(userId, report.getJobId()).orElse(null));
         return ResponseEntity.ok()
             .contentType(MediaType.APPLICATION_PDF)
             .header(
                 HttpHeaders.CONTENT_DISPOSITION,
                 ContentDisposition.attachment().filename("speechthesis-report-" + reportId + ".pdf").build().toString()
             )
-            .body(storedObject.content());
+            .body(pdf);
     }
 
     ReportSummaryResponse toResponse(ReportEntity report) {
-        ReportAnalysisResponse analysis = loadDetailedAnalysis(report.getUserId(), report.getJobId())
-            .orElseGet(() -> new ReportAnalysisResponse(null, null));
+        StoredAnalysis stored = loadDetailedAnalysis(report.getUserId(), report.getJobId())
+            .orElseGet(() -> new StoredAnalysis(new ReportAnalysisResponse(null, null), entityModelContent(report)));
+        ReportAnalysisResponse analysis = stored.analysis();
         ReportAnalysisResponse.PassportPitch passportPitch = analysis.report().passportPitch();
         ReportAnalysisResponse.NextPitch nextPitch = analysis.report().nextPitch();
         ReportAnalysisResponse.Recommendations detailedRecommendations = analysis.report().recommendations();
@@ -108,11 +121,22 @@ public class ReportService {
             mapVoiceAnalysis(voiceAnalysis),
             analysis.report().terminology(),
             analysis.report().defense(),
+            stored.output(),
             report.getCreatedAt()
         );
     }
 
-    private Optional<ReportAnalysisResponse> loadDetailedAnalysis(UUID userId, UUID jobId) {
+    private record StoredAnalysis(ReportAnalysisResponse analysis, Object output) {}
+
+    private Object entityModelContent(ReportEntity report) {
+        Map<String, Object> text = new java.util.LinkedHashMap<>();
+        text.put("strengths", report.getStrengths());
+        text.put("blockers", report.getImprovements());
+        text.put("recommendations", report.getRecommendations());
+        return text;
+    }
+
+    private Optional<StoredAnalysis> loadDetailedAnalysis(UUID userId, UUID jobId) {
         return artifactRepository.findByJobIdAndTypeAndUserId(jobId, ArtifactType.NLP_ANALYSIS_JSON, userId)
             .flatMap(this::readAnalysisArtifact);
     }
@@ -123,7 +147,9 @@ public class ReportService {
     }
 
     private Optional<VoiceAnalysisResponse> readVoiceArtifact(ArtifactEntity artifact) {
-        StoredObject storedObject = storageService.getObject(artifact.getBucketName(), artifact.getObjectKey());
+        StoredObject storedObject;
+        try { storedObject = storageService.getObject(artifact.getBucketName(), artifact.getObjectKey()); }
+        catch (ResourceNotFoundException exception) { return Optional.empty(); }
         if (storedObject == null || storedObject.content() == null || storedObject.content().length == 0) {
             return Optional.empty();
         }
@@ -141,22 +167,31 @@ public class ReportService {
         }
     }
 
-    private Optional<ReportAnalysisResponse> readAnalysisArtifact(ArtifactEntity artifact) {
-        StoredObject storedObject = storageService.getObject(artifact.getBucketName(), artifact.getObjectKey());
+    private Optional<StoredAnalysis> readAnalysisArtifact(ArtifactEntity artifact) {
+        StoredObject storedObject;
+        try { storedObject = storageService.getObject(artifact.getBucketName(), artifact.getObjectKey()); }
+        catch (ResourceNotFoundException exception) { return Optional.empty(); }
         if (storedObject == null || storedObject.content() == null || storedObject.content().length == 0) {
             return Optional.empty();
         }
         try {
-            return Optional.of(objectMapper.readValue(storedObject.content(), ReportAnalysisResponse.class));
+            Object raw = objectMapper.readValue(storedObject.content(), Object.class);
+            Object output = ModelReportContent.extract(raw);
+            ReportAnalysisResponse analysis;
+            try {
+                analysis = objectMapper.convertValue(raw, ReportAnalysisResponse.class);
+            }
+            catch (IllegalArgumentException exception) {
+                // Preserve the real response even when an older DTO cannot decode it.
+                log.info("Serving saved model content without DTO conversion artifactId={} jobId={}", artifact.getId(), artifact.getJobId());
+                analysis = new ReportAnalysisResponse(null, null);
+            }
+            return Optional.of(new StoredAnalysis(analysis, output));
         }
         catch (IOException exception) {
-            log.warn(
-                "Unable to parse NLP analysis artifact artifactId={} jobId={}",
-                artifact.getId(),
-                artifact.getJobId(),
-                exception
-            );
-            return Optional.empty();
+            log.info("Serving saved model text artifactId={} jobId={}", artifact.getId(), artifact.getJobId());
+            return Optional.of(new StoredAnalysis(new ReportAnalysisResponse(null, null),
+                new String(storedObject.content(), java.nio.charset.StandardCharsets.UTF_8)));
         }
     }
 
