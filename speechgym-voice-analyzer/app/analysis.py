@@ -256,7 +256,7 @@ class VoiceAnalyzer:
             raise RuntimeError("ffmpeg returned no audio samples")
         if len(raw) % 2:
             raw = raw[:-1]
-        waveform = torch.frombuffer(raw, dtype=torch.int16).clone().float().unsqueeze(0) / 32768.0
+        waveform = torch.frombuffer(bytearray(raw), dtype=torch.int16).float().unsqueeze(0) / 32768.0
         return self._validate_audio(waveform, self.settings.sample_rate)
 
     def _load_wav_with_stdlib(self, path: Path) -> tuple[torch.Tensor, int]:
@@ -276,9 +276,9 @@ class VoiceAnalyzer:
 
     def _decode_pcm(self, frames: bytes, sample_width: int) -> torch.Tensor:
         if sample_width == 1:
-            return (torch.frombuffer(frames, dtype=torch.uint8).clone().float() - 128.0) / 128.0
+            return (torch.frombuffer(bytearray(frames), dtype=torch.uint8).float() - 128.0) / 128.0
         if sample_width == 2:
-            return torch.frombuffer(frames, dtype=torch.int16).clone().float() / 32768.0
+            return torch.frombuffer(bytearray(frames), dtype=torch.int16).float() / 32768.0
         if sample_width == 3:
             values = []
             for index in range(0, len(frames) - 2, 3):
@@ -287,7 +287,7 @@ class VoiceAnalyzer:
                 values.append(int.from_bytes(chunk + sign, byteorder="little", signed=True))
             return torch.tensor(values, dtype=torch.float32) / 8388608.0
         if sample_width == 4:
-            return torch.frombuffer(frames, dtype=torch.int32).clone().float() / 2147483648.0
+            return torch.frombuffer(bytearray(frames), dtype=torch.int32).float() / 2147483648.0
         raise RuntimeError(f"unsupported WAV sample width: {sample_width}")
 
     def _to_model_audio(self, waveform: torch.Tensor, sample_rate: int) -> torch.Tensor:

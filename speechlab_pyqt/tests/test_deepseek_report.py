@@ -13,6 +13,7 @@ from PyQt5.QtGui import QFont, QFontDatabase
 from PyQt5.QtCore import QCoreApplication, QEvent
 
 from pages.rehearsal_chat import PitchReportWidget, RehearsalChatPage, DefenseParagraph
+from voice_charts import VoiceMetricChart
 
 
 @unittest.skipUnless(os.getenv("SPEECHGYM_REPORT_FIXTURE"), "Requires a saved live application report")
@@ -64,6 +65,10 @@ class DeepSeekReportTests(unittest.TestCase):
             self.assertEqual(report._data["nextVersion"]["fullText"], data["nextVersion"]["fullText"])
             self.assertEqual(len(report._data["recommendations"]), len(data["recommendationDetails"]))
             self.assertEqual(page._report_id, data["reportId"])
+            self.assertEqual(report._data['voiceAnalysis'], data['voiceAnalysis'])
+            if data['voiceAnalysis'].get('available'):
+                metrics = [metric for metric in data['voiceAnalysis']['metrics'] if metric.get('available') and metric.get('series')]
+                self.assertEqual(len(report.findChildren(VoiceMetricChart)), len(metrics))
             self.assertFalse(page._queue_wait_timer.isActive())
             visible_text = []
             for width in (1280, 800):

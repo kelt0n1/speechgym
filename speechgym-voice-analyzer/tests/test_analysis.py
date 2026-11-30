@@ -1,5 +1,7 @@
 import json
 import math
+import struct
+import subprocess
 import wave
 from pathlib import Path
 
@@ -29,6 +31,30 @@ def analyzer(monkeypatch):
     monkeypatch.setenv("VOICE_ANALYZER_THRESHOLDS_PATH", str(Path(__file__).resolve().parents[1] / "voice_thresholds.yml"))
     settings = load_settings()
     return VoiceAnalyzer(settings)
+
+
+@pytest.mark.filterwarnings('error:The given buffer is not writable')
+@pytest.mark.parametrize(('width', 'frames', 'expected'), [
+    (1, bytes([0, 128, 255]), [-1.0, 0.0, 127 / 128]),
+    (2, struct.pack('<hhh', -32768, 0, 32767), [-1.0, 0.0, 32767 / 32768]),
+    (4, struct.pack('<iii', -2147483648, 0, 2147483647), [-1.0, 0.0, 1.0]),
+])
+def test_pcm_decoding_has_no_read_only_buffer_warning(analyzer, width, frames, expected):
+    decoded = analyzer._decode_pcm(frames, width)
+    assert decoded.tolist() == pytest.approx(expected)
+    decoded.zero_()
+    assert analyzer._decode_pcm(frames, width).tolist() == pytest.approx(expected)
+
+
+@pytest.mark.filterwarnings('error:The given buffer is not writable')
+def test_ffmpeg_pcm_decoding_has_no_read_only_buffer_warning(analyzer, monkeypatch):
+    raw = struct.pack('<hhh', -32768, 0, 32767)
+    monkeypatch.setattr(subprocess, 'run', lambda *args, **kwargs: subprocess.CompletedProcess(
+        args, 0, stdout=raw, stderr=b''))
+    waveform, sample_rate = analyzer._load_audio_with_ffmpeg(Path('recording.mp4'))
+    assert sample_rate == analyzer.settings.sample_rate
+    assert waveform.shape == (1, 3)
+    assert waveform[0].tolist() == pytest.approx([-1.0, 0.0, 32767 / 32768])
 
 
 def test_filters_short_segments(tmp_path, analyzer):

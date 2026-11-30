@@ -8,13 +8,14 @@ from PyQt5.QtWidgets import (
     QFrame, QScrollArea, QSizePolicy, QFileDialog, QProgressBar,
     QGridLayout, QStyle
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QPoint, QLineF, QRectF
+from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QPoint, QLineF, QRectF, QRect
 from PyQt5.QtGui import QFont, QDragEnterEvent, QDropEvent, QPainter, QColor, QPen, QPainterPath
 
 from styles import (C, BTN_OUTLINE_SM, BTN_PRIMARY,
                      BTN_WHITE_TRANSPARENT, PROGRESS_STYLE, apply_scroll_area_theme)
 from api_client import ApiWorker, api
 from report_content import model_sections, blocks as model_blocks
+from voice_charts import VoiceMetricChart, metric_points, number as voice_number, format_value as voice_value
 from session_settings import (
     SessionSettingsDialog,
     format_duration_text,
@@ -156,6 +157,17 @@ class DefenseParagraph(QLabel):
         self.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
 
+    def heightForWidth(self, width):
+        # QLabel's default result is clamped to the previous fixed height. Measure
+        # the text itself so a paragraph can shrink again after a narrow layout.
+        self.ensurePolished()
+        margins = self.contentsMargins()
+        inset = 2 * self.margin()
+        available = max(1, width - margins.left() - margins.right() - inset)
+        bounds = self.fontMetrics().boundingRect(QRect(0, 0, available, 1000000),
+                                                Qt.TextWordWrap | Qt.TextExpandTabs, self.text())
+        return max(self.fontMetrics().height(), bounds.height()) + margins.top() + margins.bottom() + inset + 2
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         height = self.heightForWidth(max(1, self.width()))
@@ -188,16 +200,24 @@ class DefenseCard(QFrame):
                 height = max(1, label.heightForWidth(width))
                 label.setFixedHeight(height)
                 total += height
+            elif label is not None:
+                total += max(label.minimumHeight(), label.sizeHint().height())
         if total != self.minimumHeight() or total != self.maximumHeight():
             self.setFixedHeight(total)
 
 
 class PitchReportWidget(QFrame):
-    """Show the saved DeepSeek response. Empty model sections create no tabs."""
+    """Show the saved DeepSeek response and available measured voice metrics."""
     def __init__(self, data: dict, on_download, parent=None):
         super().__init__(parent)
         self._data = deepcopy(data or {})
         sections = model_sections(self._data)
+        voice = self._data.get('voiceAnalysis') or {}
+        voice_metrics = [metric for metric in voice.get('metrics') or []
+                         if isinstance(metric, dict) and metric.get('available')
+                         and (metric_points(metric) or voice_number((metric.get('aggregate') or {}).get('mean')) is not None)]
+        if voice.get('available') and voice_metrics:
+            sections.append(('voice', 'Голосовой анализ', voice))
         self.TABS = tuple((key, title) for key, title, _ in sections)
         self._active_tab = self.TABS[0][0] if self.TABS else ''
         self._active_page = None
@@ -248,8 +268,10 @@ class PitchReportWidget(QFrame):
             layout.setContentsMargins(24, 12, 24, 20)
             layout.setSpacing(14)
             layout.setAlignment(Qt.AlignTop)
-            for heading, paragraphs in model_blocks(content):
-                if not paragraphs:
+            blocks = self._voice_blocks(content, voice_metrics) if key == 'voice' else [
+                (heading, paragraphs, None) for heading, paragraphs in model_blocks(content)]
+            for heading, paragraphs, metric in blocks:
+                if not paragraphs and metric is None:
                     continue
                 card = DefenseCard({'bg': C['slate_50'], 'border': C['slate_200']})
                 body = QVBoxLayout(card)
@@ -257,12 +279,14 @@ class PitchReportWidget(QFrame):
                 body.setSpacing(10)
                 if heading:
                     label = DefenseParagraph(heading)
-                    label.setStyleSheet(f'font-size:17px;font-weight:700;color:{C["slate_900"]};border:none;')
+                    label.setStyleSheet(f'font-size:17px;font-weight:700;color:{C["slate_900"]};border:none;background:transparent;')
                     body.addWidget(label)
                 for paragraph in paragraphs:
                     label = DefenseParagraph(paragraph)
-                    label.setStyleSheet(f'font-size:14px;color:{C["slate_700"]};border:none;')
+                    label.setStyleSheet(f'font-size:14px;color:{C["slate_700"]};border:none;background:transparent;')
                     body.addWidget(label)
+                if metric is not None and metric_points(metric):
+                    body.addWidget(VoiceMetricChart(metric))
                 layout.addWidget(card)
             self._tab_pages[key] = page
             page.hide()
@@ -276,6 +300,32 @@ class PitchReportWidget(QFrame):
         else:
             self.hide()
         QTimer.singleShot(0, self._sync_active_tab_height)
+
+    @staticmethod
+    def _voice_blocks(voice, metrics):
+        blocks = []
+        score = voice_number(voice.get('overallVoiceScore'))
+        if score is not None:
+            paragraphs = [f'Акустический показатель: {score:g}/100']
+            diagnostics = voice.get('diagnostics') or {}
+            if diagnostics.get('segmentsUsed') is not None:
+                paragraphs.append(f'Проанализировано фрагментов: {diagnostics["segmentsUsed"]}')
+            blocks.append(('Голосовой анализ', paragraphs, None))
+        for metric in metrics:
+            aggregate = metric.get('aggregate') or {}
+            unit = metric.get('unit')
+            paragraphs = []
+            mean = voice_value(aggregate.get('mean'), unit)
+            if mean:
+                paragraphs.append(f'Среднее: {mean}')
+            low, high = voice_value(aggregate.get('min'), unit), voice_value(aggregate.get('max'), unit)
+            if low and high:
+                paragraphs.append(f'Минимум: {low} · Максимум: {high}')
+            threshold = voice_value(metric.get('optimalThreshold', metric.get('optimal_threshold')), unit)
+            if threshold:
+                paragraphs.append(f'Ориентир (пунктир): {threshold}')
+            blocks.append((str(metric.get('title') or metric.get('id') or ''), paragraphs, metric))
+        return blocks
 
     def _set_active_tab(self, tab_key):
         if tab_key not in self._tab_pages:
@@ -319,7 +369,8 @@ class PitchReportWidget(QFrame):
             card_height = cm.top() + cm.bottom() + max(0, body.count() - 1) * body.spacing()
             for number in range(body.count()):
                 label = body.itemAt(number).widget()
-                line_height = max(1, label.heightForWidth(inner))
+                line_height = (max(1, label.heightForWidth(inner)) if isinstance(label, QLabel)
+                               else max(label.minimumHeight(), label.sizeHint().height()))
                 label.resize(inner, line_height)
                 label.setFixedHeight(line_height)
                 card_height += line_height
